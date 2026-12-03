@@ -24,4 +24,7 @@ Quark 夸克网盘
 提取码：TMHf
 ```
 
-Google Drive：正在上传
+Google Drive
+```
+https://drive.google.com/file/d/1eqQXBNgrY4WgHfRnohuviwdT18fSeQSv/view?usp=drive_link
+```

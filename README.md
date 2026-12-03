@@ -32,7 +32,7 @@ Requires macOS 14 or later (Apple Silicon or Intel).
 2. Download the asset pack (about **9 GB**; this repository hosts no media):
    * [Baidu Netdisk](https://pan.baidu.com/s/1X-2haBijT3gbVrWHZVCkgg?pwd=b87q), passcode: `b87q`
    * [Quark Cloud Drive](https://pan.quark.cn/s/ac22a74b7191), passcode: `TMHf`
-   * Google Drive: uploading
+   * [Google Drive](https://drive.google.com/file/d/1eqQXBNgrY4WgHfRnohuviwdT18fSeQSv/view?usp=drive_link)
 3. Unzip it and put the `AssetPack` folder in `~/Library/Application Support/Snoopy/`, so that `AssetPack/` contains `asset-index.json` (also in this repository's `Resources/`) and `SnoopyAssets/`. Snoopy settings open after installation and offer an **Open Folder** button until the pack is found.
 
 The asset pack contains the earlier assets, the two bundles with sound added in tvOS 27.3 Beta 3 (`BDL_000_CORE_4K_v22`, `BDL_Build_OnDevice_4K_v19`) and the proxy videos. The `asset-index.json` in this repository covers both generations: the earlier pack alone plays silently as before, and with both installed the newer copy of a scene (the one with sound) is used.

@@ -2,21 +2,6 @@ import XCTest
 @testable import SnoopyTVCore
 
 final class SelectionTests: XCTestCase {
-    func testAlphaProxyTrimsDecoderOnlyLeadingFrame() {
-        let alpha = DerivedMediaProxy(
-            assetID: "BP004", baseName: "BP004", relativePath: "BP004.mov",
-            sourceDigest: "digest", frameCount: 40, framesPerSecond: 24,
-            width: 1920, height: 1080, containsAlpha: true, codec: "hevcWithAlpha"
-        )
-        XCTAssertEqual(alpha.leadingDecodeTrim, 1.0 / 24.0, accuracy: 0.000_001)
-        let opaque = DerivedMediaProxy(
-            assetID: "video", baseName: "video", relativePath: "video.mov",
-            sourceDigest: "digest", frameCount: 40, framesPerSecond: 24,
-            width: 1920, height: 1080, containsAlpha: false, codec: "hevc"
-        )
-        XCTAssertEqual(opaque.leadingDecodeTrim, 0)
-    }
-
     private func asset(_ id: String, condition: String? = nil) -> AssetRecord {
         let info: JSONValue = condition.map { .array([.object(["weather": .object(["condition": .string($0)])])]) } ?? .array([])
         return AssetRecord(id: id, bundle: "bundle", relativePath: id, path: nil, metadataType: "activeScene", type: nil, status: nil,
@@ -301,6 +286,61 @@ final class SelectionTests: XCTestCase {
         XCTAssertEqual(store.eligible([seasonal], on: july2026, calendar: calendar).map(\.id), ["seasonal"])
     }
 
+    func testDuplicateBundleNamesKeepAssetsEligible() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let indexURL = root.appendingPathComponent("asset-index.json")
+        let seasonal = asset("seasonal")
+        let range = DateRange(startDate: "2025-05-01", endDate: "2025-08-01")
+        let index = AssetIndex(
+            schemaVersion: 1, assetRoot: ".", assetsRoot: nil, assets: [seasonal],
+            bundles: [BundleRecord(name: "bundle", activeDateRange: range),
+                      BundleRecord(name: "bundle", activeDateRange: range)]
+        )
+        try JSONEncoder().encode(index).write(to: indexURL)
+        let store = try AssetStore(indexURL: indexURL)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let july = calendar.date(from: DateComponents(year: 2026, month: 7, day: 11))!
+        let december = calendar.date(from: DateComponents(year: 2026, month: 12, day: 11))!
+        XCTAssertEqual(store.eligible([seasonal], on: july, calendar: calendar).map(\.id), ["seasonal"])
+        XCTAssertTrue(store.eligible([seasonal], on: december, calendar: calendar).isEmpty)
+    }
+
+    func testAuthoredDatesUseGregorianMonthsForAnySystemCalendar() throws {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = TimeZone(secondsFromGMT: 0)!
+        let christmas = gregorian.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 12))!
+        let july = gregorian.date(from: DateComponents(year: 2026, month: 7, day: 11, hour: 12))!
+        for identifier in [Calendar.Identifier.islamicUmmAlQura, .persian, .hebrew, .chinese] {
+            var calendar = Calendar(identifier: identifier)
+            calendar.timeZone = gregorian.timeZone
+            XCTAssertTrue(SnoopyCalendarResolver.events(for: christmas, calendar: calendar).isSuperset(
+                of: ["christmas", "christmasSeason", "winter"]
+            ), "\(identifier)")
+            XCTAssertFalse(SnoopyCalendarResolver.events(for: july, calendar: calendar).contains("christmasSeason"),
+                           "\(identifier)")
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let indexURL = root.appendingPathComponent("asset-index.json")
+        let seasonal = asset("seasonal")
+        let index = AssetIndex(
+            schemaVersion: 1, assetRoot: ".", assetsRoot: nil, assets: [seasonal],
+            bundles: [BundleRecord(name: "bundle",
+                                   activeDateRange: DateRange(startDate: "2025-05-01", endDate: "2025-08-01"))]
+        )
+        try JSONEncoder().encode(index).write(to: indexURL)
+        let store = try AssetStore(indexURL: indexURL)
+        var persian = Calendar(identifier: .persian)
+        persian.timeZone = gregorian.timeZone
+        XCTAssertEqual(store.eligible([seasonal], on: july, calendar: persian).map(\.id), ["seasonal"])
+        XCTAssertTrue(store.eligible([seasonal], on: christmas, calendar: persian).isEmpty)
+    }
+
     func testIdleSceneAndCharacterShareDesignViewport() {
         let idle = SpriteRecord(
             spriteType: "frameSequence", assetBaseName: "house", assetSize: [960, 720],
@@ -334,7 +374,8 @@ final class SelectionTests: XCTestCase {
             for: character, in: sixteenByTen, sceneOffset: PointRecord(x: 96, y: -54)
         )
         XCTAssertEqual(offsetCharacter.origin.x, 48, accuracy: 0.001)
-        XCTAssertEqual(offsetCharacter.origin.y, 3, accuracy: 0.001)
+        // tvOS y=-54 moves the scene up; AppKit's unflipped layers move up by +27.
+        XCTAssertEqual(offsetCharacter.origin.y, 57, accuracy: 0.001)
         XCTAssertEqual(offsetCharacter.size, characterFit.size)
 
         let ultrawide = CGRect(x: 0, y: 0, width: 1200, height: 500)

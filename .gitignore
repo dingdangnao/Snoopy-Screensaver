@@ -3,6 +3,7 @@
 *.xcuserstate
 xcuserdata/
 DerivedData/
+com.apple.DeveloperTools/
 
 # SwiftPM and local build products
 .tmp/

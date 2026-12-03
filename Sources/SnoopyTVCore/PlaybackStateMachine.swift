@@ -1,6 +1,6 @@
 import Foundation
 
-public enum CharacterAnimationKind: String, Sendable, CaseIterable {
+public enum CharacterAnimationKind: String, Codable, Sendable, CaseIterable {
     case basePose
     case additionalPose
     case moment
@@ -16,7 +16,7 @@ public struct WeightedAsset: Sendable {
     }
 }
 
-public struct PlaybackSessionState: Sendable {
+public struct PlaybackSessionState: Codable, Sendable {
     public var currentBasePoseID: String?
     public var currentIdleSceneID: String?
     public private(set) var usedIDsByPool: [String: Set<String>] = [:]
@@ -269,7 +269,7 @@ public struct PlaybackGraph: Sendable {
     }
 
     public func poseTransition(from startID: String, to endID: String) -> AssetRecord? {
-        assetsByID.values.first {
+        assetsByID.values.sorted { $0.id < $1.id }.first {
             $0.kind == "characterPoseTransition"
                 && $0.startCharacterBasePoseID == startID
                 && $0.endCharacterBasePoseID == endID
@@ -323,7 +323,7 @@ public struct PlaybackGraph: Sendable {
     }
 
     public func reactionEnter(from poseID: String) -> AssetRecord? {
-        assetsByID.values.first {
+        assetsByID.values.sorted { $0.id < $1.id }.first {
             $0.kind == "characterReactionTransitionPose"
                 && $0.phase?.kind == "enter"
                 && $0.phase?.startCharacterPoseID == poseID
@@ -331,7 +331,7 @@ public struct PlaybackGraph: Sendable {
     }
 
     public func reactionExit(to poseID: String) -> AssetRecord? {
-        assetsByID.values.first {
+        assetsByID.values.sorted { $0.id < $1.id }.first {
             $0.kind == "characterReactionTransitionPose"
                 && $0.phase?.kind == "exit"
                 && $0.phase?.endCharacterPoseID == poseID
@@ -366,7 +366,7 @@ public struct PlaybackGraph: Sendable {
     }
 }
 
-public struct CharacterPlaybackSequence: Sendable {
+public struct CharacterPlaybackSequence: Codable, Sendable {
     public let startPoseID: String
     public let endPoseID: String
     public let assets: [AssetRecord]
@@ -378,7 +378,7 @@ public struct CharacterPlaybackSequence: Sendable {
     }
 }
 
-public struct SceneTransitionSelection: Sendable, Equatable {
+public struct SceneTransitionSelection: Codable, Sendable, Equatable {
     public let categoryID: String
     public let pairID: String
     public let hideParametersID: String?

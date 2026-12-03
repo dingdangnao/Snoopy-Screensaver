@@ -1,0 +1,44 @@
+#!/bin/bash
+set -euo pipefail
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+DEST="${1:?usage: build_companion.sh /path/SnoopyCompanion.app}"
+WORK="$ROOT/.build-companion"
+mkdir -p "$WORK" "$DEST/Contents/MacOS" "$DEST/Contents/Resources"
+SDK="$(xcrun --sdk macosx --show-sdk-path)"
+SOURCES=("$ROOT"/Sources/SnoopyTVCore/*.swift "$ROOT"/App/*.swift "$ROOT/ScreenSaver/CompanionBridge.swift")
+# Older macOS kernels refuse to launch a third-party arm64e executable;
+# the saver carries a matching arm64 slice for this process to load.
+TARGET_ARCHS="${SNOOPY_COMPANION_ARCHS:-arm64 x86_64}"
+BINARIES=()
+for TARGET_ARCH in $TARGET_ARCHS; do
+  BINARY="$WORK/SnoopyCompanion-$TARGET_ARCH"
+  STAMP="$WORK/$TARGET_ARCH.inputs"
+  DIGEST="$( { shasum -a 256 "${SOURCES[@]}" "$ROOT/App/Info.plist" "$0"; printf '%s\n' "$SDK"; } | shasum -a 256 | cut -d ' ' -f 1)"
+  if [ ! -f "$BINARY" ] || [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$DIGEST" ]; then
+    xcrun swiftc -O -swift-version 5 -module-name SnoopyCompanion \
+      -target "$TARGET_ARCH-apple-macos14.0" -sdk "$SDK" \
+      -module-cache-path "$WORK/ModuleCache-$TARGET_ARCH" \
+      -framework AppKit -framework AVFoundation -framework ScreenSaver \
+      -framework CoreLocation -framework Security -framework ServiceManagement \
+      "${SOURCES[@]}" -o "$BINARY"
+    printf '%s\n' "$DIGEST" > "$STAMP"
+  fi
+  BINARIES+=("$BINARY")
+done
+if [ "${#BINARIES[@]}" -eq 1 ]; then
+  cp "${BINARIES[0]}" "$DEST/Contents/MacOS/SnoopyCompanion"
+else
+  xcrun lipo -create "${BINARIES[@]}" -output "$DEST/Contents/MacOS/SnoopyCompanion"
+fi
+cp "$ROOT/App/Info.plist" "$DEST/Contents/Info.plist"
+cp "$ROOT/App/Resources/SnoopyIcon.icns" "$DEST/Contents/Resources/SnoopyIcon.icns"
+IDENTITY="${SNOOPY_COMPANION_SIGN_IDENTITY:-${EXPANDED_CODE_SIGN_IDENTITY:--}}"
+if [ -z "$IDENTITY" ]; then IDENTITY=-; fi
+if [ "$IDENTITY" = - ]; then
+  codesign --force --sign - "$DEST"
+else
+  codesign --force --options runtime --timestamp \
+    --entitlements "$ROOT/App/SnoopyCompanion.entitlements" --sign "$IDENTITY" "$DEST"
+fi
+codesign --verify --strict "$DEST"

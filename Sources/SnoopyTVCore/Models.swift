@@ -290,7 +290,7 @@ public struct IntegrityRecord: Codable, Sendable {
     }
 }
 
-public struct SelectionContext: Sendable, Equatable {
+public struct SelectionContext: Codable, Sendable, Equatable {
     public var date: Date
     public var calendarIdentifier: Calendar.Identifier
     public var timeOfDay: String?

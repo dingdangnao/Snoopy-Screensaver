@@ -50,9 +50,23 @@ public struct AssetStore: Sendable {
     }
 
     public func url(for asset: AssetRecord) throws -> URL {
-        let relative = asset.assetPath
-        guard !relative.contains(".."), !relative.hasPrefix("/") else { throw IndexStoreError.invalidAssetPath(relative) }
-        return assetsRoot.appendingPathComponent(relative, isDirectory: true)
+        try Self.containedURL(asset.assetPath, in: assetsRoot)
+    }
+
+    /// Resolve both lexical traversal and symlinks before allowing an indexed
+    /// path. Asset packs can be unpacked by the user, outside the signed bundle.
+    public static func containedURL(_ relative: String, in root: URL) throws -> URL {
+        let components = relative.split(separator: "/", omittingEmptySubsequences: false)
+        guard !relative.isEmpty, !relative.hasPrefix("/"), !relative.contains("\0"),
+              !components.contains(".."), !components.contains("."), !components.contains("") else {
+            throw IndexStoreError.invalidAssetPath(relative)
+        }
+        let resolvedRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+        let candidate = root.appendingPathComponent(relative).standardizedFileURL.resolvingSymlinksInPath()
+        guard candidate.path.hasPrefix(resolvedRoot.path + "/") else {
+            throw IndexStoreError.invalidAssetPath(relative)
+        }
+        return candidate
     }
 
     public func playableAssets() -> [AssetRecord] {
@@ -71,7 +85,7 @@ public struct AssetStore: Sendable {
     }
 
     public func eligible(_ assets: [AssetRecord], on date: Date, calendar: Calendar = .current) -> [AssetRecord] {
-        let byName = Dictionary(uniqueKeysWithValues: (index.bundles ?? []).map { ($0.name, $0) })
+        let byName = Dictionary((index.bundles ?? []).map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         return assets.filter { asset in
             guard let name = asset.bundle, let bundle = byName[name], let range = bundle.activeDateRange else { return true }
             return Self.contains(date, range: range, calendar: calendar)
@@ -79,8 +93,14 @@ public struct AssetStore: Sendable {
     }
 
     private static func contains(_ date: Date, range: DateRange, calendar: Calendar) -> Bool {
+        var calendar = calendar
+        if calendar.identifier != .gregorian {
+            let timeZone = calendar.timeZone
+            calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+        }
         let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.calendar = calendar
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = calendar.timeZone
         formatter.dateFormat = "yyyy-MM-dd"

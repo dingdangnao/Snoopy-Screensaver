@@ -2,7 +2,9 @@ import Foundation
 
 public enum SnoopyCalendarResolver {
     public static func events(for date: Date, calendar: Calendar = .current) -> Set<String> {
-        let components = calendar.dateComponents([.month, .day, .weekday, .weekdayOrdinal], from: date)
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let components = gregorian.dateComponents([.month, .day, .weekday, .weekdayOrdinal], from: date)
         guard let month = components.month, let day = components.day else { return [] }
         var events = Set<String>()
         if month == 1 && day == 1 { events.insert("newYearsDay") }

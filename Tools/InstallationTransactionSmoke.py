@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Exercise the installer's real file transactions in a disposable user tree.
+
+OS app registration, app launch and process control are replaced in a temporary
+copy of the installer. No installed app, asset pack or user preference is touched.
+Code signing and actual launch are checked separately against the release bundle.
+"""
+import hashlib
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import tempfile
+
+
+REPO = Path(__file__).resolve().parents[1]
+SOURCE = (REPO / "scripts/install_saver.sh").read_text()
+IDENTIFIER = "com.dingdangnao.snoopy.companion"
+
+
+def executable(path, contents):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(contents)
+    path.chmod(0o755)
+
+
+def bundle(path, version):
+    (path / "Contents/MacOS").mkdir(parents=True)
+    (path / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": IDENTIFIER}))
+    executable(path / "Contents/MacOS/SnoopyCompanion", '''#!/bin/bash
+set -euo pipefail
+if [ "${1:-}" = --prepare-assets ]; then
+  [ "$SNOOPY_INSTALL_TEST_FAILURE" != assets ] || exit 7
+  if [ ! -f "$SNOOPY_INSTALL_TEST_ROOT/Library/Application Support/SNOOPY/AssetPack/fixture" ]; then
+    [[ "$*" = *"--allow-missing-assets"* ]] || exit 7
+  fi
+fi
+''')
+    (path / "version").write_text(version)
+
+
+def digest_tree(path):
+    return {str(item.relative_to(path)): hashlib.sha256(item.read_bytes()).hexdigest()
+            for item in path.rglob("*") if item.is_file()}
+
+
+def run_case(directory, name, *, existing=False, assets=True, failure="", unrelated=False,
+             legacy_name="SNOOPY.saver", unrelated_saver=False):
+    case = directory / name
+    case.mkdir()
+    user = case / "user"
+    support = user / "Library/Application Support/SNOOPY"
+    saver = user / "Library/Screen Savers/SNOOPY.saver"
+    old_saver = saver.with_name(legacy_name)
+    app = user / "Applications/SNOOPY.app"
+    product = case / "product/SNOOPY.saver"
+    helper = product / "Contents/Helpers/SnoopyCompanion.app"
+    bundle(helper, "new")
+    (product / "Contents/Resources").mkdir(parents=True)
+    (product / "Contents/Resources/Assets.car").write_bytes(b"fixture")
+    (product / "version").write_text("new")
+    if assets:
+        (support / "AssetPack").mkdir(parents=True)
+        (support / "AssetPack/fixture").write_bytes(b"must remain unchanged")
+    if existing:
+        shutil.copytree(product, old_saver)
+        (old_saver / "version").write_text("old-saver")
+        bundle(app, "old-app")
+    neighbor = saver.with_name("SNOOPY-copy.saver")
+    if unrelated_saver:
+        shutil.copytree(product, neighbor)
+        (neighbor / "version").write_text("unrelated-saver")
+    before_neighbor = digest_tree(neighbor) if neighbor.exists() else None
+    if unrelated:
+        bundle(app, "unrelated")
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.example.other"}))
+    before_app = digest_tree(app) if app.exists() else None
+    before_saver = digest_tree(old_saver) if old_saver.exists() else None
+    before_assets = digest_tree(support / "AssetPack")
+    mocks = case / "mocks"
+    executable(mocks / "no-process", "#!/bin/bash\nexit 1\n")
+    executable(mocks / "signal-process", '''#!/bin/bash
+printf 'pkill:%s\n' "$*" >> "$SNOOPY_INSTALL_TEST_TRACE"
+exit 1
+''')
+    executable(mocks / "register", '#!/bin/bash\nprintf "register:%s\\n" "$*" >> "$SNOOPY_INSTALL_TEST_TRACE"\n')
+    executable(mocks / "sign", '''#!/bin/bash
+if [[ "$*" = *"--force"* ]] || [[ "$*" = *"--sign"* ]]; then exit 99; fi
+if [ "$SNOOPY_INSTALL_TEST_FAILURE" = sign ] && [[ "$*" = *".SNOOPY-install."* ]]; then exit 9; fi
+exit 0
+''')
+    executable(mocks / "open", '''#!/bin/bash
+printf 'open:%s\n' "$*" >> "$SNOOPY_INSTALL_TEST_TRACE"
+[ "$SNOOPY_INSTALL_TEST_FAILURE" != open ]
+''')
+    executable(mocks / "mv", '''#!/bin/bash
+if [ "$SNOOPY_INSTALL_TEST_FAILURE" = move-app ] && [[ "$1" = *".SNOOPY-install."*"SNOOPY.app" ]]; then exit 9; fi
+exec /bin/mv "$@"
+''')
+    transformed = SOURCE.replace("$HOME", "$SNOOPY_INSTALL_TEST_ROOT")
+    transformed = transformed.replace("/usr/bin/codesign", str(mocks / "sign"))
+    transformed = transformed.replace("/usr/bin/open", str(mocks / "open"))
+    transformed = transformed.replace("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", str(mocks / "register"))
+    transformed = transformed.replace("pgrep -u", f'"{mocks / "no-process"}" -u')
+    transformed = transformed.replace("pkill -x", f'"{mocks / "signal-process"}" -x')
+    transformed = transformed.replace('if [ -n "${TMPDIR:-}" ]; then', "if false; then")
+    installer = case / "installer.sh"
+    executable(installer, transformed)
+    trace = case / "trace"
+    env = os.environ.copy()
+    env.update(SNOOPY_INSTALL_TEST_ROOT=str(user), SNOOPY_INSTALL_TEST_TRACE=str(trace),
+               SNOOPY_INSTALL_TEST_FAILURE=failure, PATH=str(mocks) + ":" + env["PATH"])
+    result = subprocess.run(["/bin/bash", str(installer), str(product)], env=env,
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    success = not failure and not unrelated
+    assert (result.returncode == 0) == success, (name, result.returncode, result.stdout, result.stderr)
+    trace_lines = trace.read_text().splitlines() if trace.exists() else []
+    refresh_actions = [line for line in trace_lines if line.startswith("pkill:")
+                       and line.split()[-1] in {"WallpaperLegacyExtension", "WallpaperAgent"}]
+    if success:
+        assert (app / "version").read_text() == "new"
+        assert (saver / "version").read_text() == "new"
+        expected_refresh = [f"pkill:-x -u {os.getuid()} WallpaperLegacyExtension",
+                            f"pkill:-x -u {os.getuid()} WallpaperAgent"]
+        assert refresh_actions == expected_refresh, (name, trace_lines)
+        assert trace_lines[-3:] == [f"open:{app}", *expected_refresh], (name, trace_lines)
+        if existing:
+            backup, = (support / "Backups").iterdir()
+            assert digest_tree(backup / "SNOOPY.app") == before_app
+            assert digest_tree(backup / legacy_name) == before_saver
+    else:
+        assert not refresh_actions, (name, trace_lines)
+        assert (digest_tree(app) if app.exists() else None) == before_app, name
+        assert (digest_tree(old_saver) if old_saver.exists() else None) == before_saver, name
+    assert (digest_tree(neighbor) if neighbor.exists() else None) == before_neighbor, name
+    assert digest_tree(support / "AssetPack") == before_assets, name
+    assert not list(user.rglob(".SNOOPY-install.*")), name
+    print(f"PASS {name}")
+
+
+if __name__ == "__main__":
+    (REPO / ".tmp").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="installation-smoke-", dir=REPO / ".tmp") as temporary:
+        root = Path(temporary)
+        run_case(root, "program-only-first-install", assets=False)
+        run_case(root, "program-only-upgrade", existing=True, assets=False)
+        run_case(root, "asset-migration-error-protects-install", existing=True, failure="assets")
+        run_case(root, "fresh-install")
+        run_case(root, "upgrade", existing=True)
+        run_case(root, "upgrade-original-Snoopy-name", existing=True, legacy_name="Snoopy.saver")
+        run_case(root, "preserve-other-saver-names", existing=True, unrelated_saver=True)
+        run_case(root, "rollback-app-move", existing=True, failure="move-app")
+        run_case(root, "rollback-app-launch", existing=True, failure="open")
+        run_case(root, "invalid-signature", existing=True, failure="sign")
+        run_case(root, "unrelated-application", unrelated=True)

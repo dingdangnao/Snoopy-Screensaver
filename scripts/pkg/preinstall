@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+# Never invoke the app, source a helper, or inspect user-controlled scripts as root.
+[ "$(/usr/bin/id -u)" -ne 0 ] || { echo 'SNOOPY 必须安装到当前用户。' >&2; exit 77; }
+SCRIPT_ROOT="$(cd "$(dirname "$0")" && pwd -P)"
+. "$SCRIPT_ROOT/common.sh"
+. "$SCRIPT_ROOT/config.sh"
+pkg_require_user_home "${2:-}"
+pkg_require_contained_parent "$PKG_USER_HOME/Applications"
+pkg_require_contained_parent "$PKG_USER_HOME/Library/Screen Savers"
+pkg_require_contained_parent "$PKG_USER_HOME/Library/Application Support/SNOOPY"
+pkg_require_payload_path
+available_kb="$(/bin/df -Pk "$PKG_USER_HOME" | /usr/bin/awk 'NR == 2 {print $4}')"
+if [ "$available_kb" -lt "$SNOOPY_PKG_REQUIRED_KB" ]; then
+  echo '磁盘空间不足，无法暂存并安装 SNOOPY。' >&2
+  exit 3
+fi

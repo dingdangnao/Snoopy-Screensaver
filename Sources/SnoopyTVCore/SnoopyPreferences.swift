@@ -1,5 +1,27 @@
 import Foundation
 
+public enum SnoopyWeatherProvider: String, Codable, CaseIterable, Sendable {
+    case openMeteo, caiyun, qweather, openWeather
+    public var title: String {
+        switch self {
+        case .openMeteo: return "Open-Meteo"
+        case .caiyun: return "彩云天气"
+        case .qweather: return "和风天气"
+        case .openWeather: return "OpenWeather"
+        }
+    }
+    public var requiresKey: Bool { self != .openMeteo }
+}
+
+public struct SnoopyWeatherForecast: Codable, Sendable, Equatable {
+    public let startsAt: Date
+    public let endsAt: Date
+    public let conditions: [String]
+    public init(startsAt: Date, endsAt: Date, conditions: [String]) {
+        self.startsAt = startsAt; self.endsAt = endsAt; self.conditions = conditions
+    }
+}
+
 public struct SnoopyWeatherSnapshot: Codable, Sendable, Equatable {
     public let conditions: [String]
     public let observedAt: Date
@@ -9,23 +31,41 @@ public struct SnoopyWeatherSnapshot: Codable, Sendable, Equatable {
     public let previousDayConditions: [String]
     public let source: String?
     public let locationName: String?
+    public let fetchedAt: Date?
+    public let provider: SnoopyWeatherProvider?
+    public let locationIdentifier: String?
+    public let todayForecast: [SnoopyWeatherForecast]?
+    public let configurationIdentifier: String?
 
     public init(conditions: [String], observedAt: Date = .now,
                 expiresAt: Date = .now.addingTimeInterval(3600), sunrise: Date? = nil,
                 sunset: Date? = nil, previousDayConditions: [String] = [],
-                source: String? = nil, locationName: String? = nil) {
-        self.conditions = conditions
-        self.observedAt = observedAt
-        self.expiresAt = expiresAt
-        self.sunrise = sunrise
-        self.sunset = sunset
-        self.previousDayConditions = previousDayConditions
-        self.source = source
-        self.locationName = locationName
+                source: String? = nil, locationName: String? = nil,
+                fetchedAt: Date? = nil, provider: SnoopyWeatherProvider? = nil,
+                locationIdentifier: String? = nil, todayForecast: [SnoopyWeatherForecast]? = nil, configurationIdentifier: String? = nil) {
+        self.conditions = conditions; self.observedAt = observedAt; self.expiresAt = expiresAt
+        self.sunrise = sunrise; self.sunset = sunset; self.previousDayConditions = previousDayConditions
+        self.source = source; self.locationName = locationName; self.fetchedAt = fetchedAt
+        self.provider = provider; self.locationIdentifier = locationIdentifier; self.todayForecast = todayForecast
+        self.configurationIdentifier = configurationIdentifier
     }
+    public func matches(provider expectedProvider: SnoopyWeatherProvider, location: SnoopyWeatherLocation?, configurationIdentifier expectedConfiguration: String? = nil) -> Bool {
+        guard let location else { return false }
+        guard (provider ?? .openMeteo) == expectedProvider else { return false }
+        if let expectedConfiguration, let configurationIdentifier, expectedConfiguration != configurationIdentifier { return false }
+        return locationIdentifier.map { $0 == location.identifier } ?? (locationName == nil || locationName == location.name)
+    }
+    public var isUsable: Bool { !schedulingConditions(at: .now).isEmpty }
+    public var needsRefresh: Bool { expiresAt <= .now }
 
-    public var isUsable: Bool { expiresAt > .now.addingTimeInterval(-6 * 3600) }
-    public var needsRefresh: Bool { expiresAt <= .now.addingTimeInterval(10 * 60) }
+    /// Current observations take precedence; a matching forecast is a fallback,
+    /// never a union of contradictory conditions from the entire day.
+    public func schedulingConditions(at now: Date) -> [String] {
+        if now < observedAt.addingTimeInterval(3600) && observedAt <= now.addingTimeInterval(600) && !conditions.isEmpty { return conditions }
+        if let period = todayForecast?.first(where: { $0.startsAt <= now && now < $0.endsAt }),
+           !period.conditions.isEmpty { return period.conditions }
+        return []
+    }
 }
 
 public struct SnoopyWeatherLocation: Codable, Sendable, Equatable {
@@ -33,20 +73,28 @@ public struct SnoopyWeatherLocation: Codable, Sendable, Equatable {
     public let latitude: Double
     public let longitude: Double
     public let timeZoneIdentifier: String?
-
-    public init(name: String, latitude: Double, longitude: Double, timeZoneIdentifier: String? = nil) {
-        self.name = name
-        self.latitude = latitude
-        self.longitude = longitude
-        self.timeZoneIdentifier = timeZoneIdentifier
+    public let obtainedAt: Date?
+    public let source: String?
+    public func isRecentSystemLocation(at now: Date = .now) -> Bool {
+        guard isValid, source == "system", let obtainedAt else { return false }
+        let age = now.timeIntervalSince(obtainedAt)
+        return age >= 0 && age < 5 * 60
+    }
+    public init(name: String, latitude: Double, longitude: Double, timeZoneIdentifier: String? = nil,
+                obtainedAt: Date? = nil, source: String? = nil) {
+        self.name = name; self.latitude = latitude; self.longitude = longitude
+        self.timeZoneIdentifier = timeZoneIdentifier; self.obtainedAt = obtainedAt; self.source = source
+    }
+    public var identifier: String { String(format: "%.2f,%.2f", latitude, longitude) }
+    public var isValid: Bool {
+        latitude.isFinite && longitude.isFinite && (-90...90).contains(latitude) && (-180...180).contains(longitude)
     }
 }
 
-/// A non-secret preference suite shared by the configuration sheet, optional
-/// future helper app, and saver bundle. Playback reads only the cached weather
-/// snapshot; refreshes happen asynchronously and never delay media startup.
+/// Non-secret settings shared by the companion and saver. Credentials belong
+/// exclusively to the companion's Keychain identity.
 public enum SnoopyPreferences {
-    public static let suiteName = "com.dingdangnao.snoopy.shared"
+    public static let suiteName = ProcessInfo.processInfo.environment["SNOOPY_PREFERENCES_SUITE"] ?? "com.dingdangnao.snoopy.shared"
     public static let defaults = UserDefaults(suiteName: suiteName) ?? .standard
     public static let assetIndexPathKey = "SnoopyAssetIndexPath"
     public static let cityNameKey = "SnoopyCityName"
@@ -55,37 +103,174 @@ public enum SnoopyPreferences {
     public static let weatherSnapshotKey = "SnoopyWeatherSnapshot"
     public static let weatherLocationKey = "SnoopyWeatherLocation"
     public static let selectionMemoryKey = "SnoopySelectionMemory"
+    public static let unifiedDisplaysEnabledKey = "SnoopyUnifiedDisplaysEnabled"
+    public static let refreshHourChoices = [1, 3, 5, 8, 12]
 
+    /// Apple's sandboxed saver host redirects this suite into its own
+    /// container, so `defaults` there never sees what the companion saved.
+    /// Its read-only file access lets settings be read from the actual user's
+    /// domain without modifying it; other hosts read `defaults` directly.
+    static let readsUserDomainFile = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+    private static var userDomainCache: (signature: String, values: [String: Any])?
+
+    static func userDomainValues(at url: URL) -> [String: Any]? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let signature = "\(url.path)|\(modified)|\(attributes[.size] ?? "")|\(attributes[.systemFileNumber] ?? "")"
+        cacheLock.lock()
+        let cached = userDomainCache
+        cacheLock.unlock()
+        if let cached, cached.signature == signature { return cached.values }
+        guard let data = try? Data(contentsOf: url),
+              let values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+        cacheLock.lock()
+        userDomainCache = (signature, values)
+        cacheLock.unlock()
+        return values
+    }
+
+    /// A companion-owned setting, as the companion last saved it.
+    public static func storedValue(forKey key: String) -> Any? {
+        if readsUserDomainFile {
+            let url = AssetPackSupport.userHomeURL
+                .appendingPathComponent("Library/Preferences", isDirectory: true)
+                .appendingPathComponent(suiteName + ".plist")
+            if let values = userDomainValues(at: url) { return values[key] }
+        }
+        return defaults.object(forKey: key)
+    }
+    private static func storedBool(_ key: String) -> Bool {
+        let value = storedValue(forKey: key)
+        if let string = value as? String { return (string as NSString).boolValue }
+        return (value as? NSNumber)?.boolValue ?? false
+    }
+    private static func storedString(_ key: String) -> String? { storedValue(forKey: key) as? String }
+    private static func storedInteger(_ key: String) -> Int {
+        let value = storedValue(forKey: key)
+        if let string = value as? String { return Int(string) ?? 0 }
+        return (value as? NSNumber)?.intValue ?? 0
+    }
+
+    public static var menuBarIconVisible: Bool {
+        get { storedValue(forKey: "SnoopyMenuBarIconVisible") == nil || storedBool("SnoopyMenuBarIconVisible") }
+        set { defaults.set(newValue, forKey: "SnoopyMenuBarIconVisible") }
+    }
+    public static var wallpaperEnabled: Bool {
+        get { storedBool("SnoopyWallpaperEnabled") }
+        set { defaults.set(newValue, forKey: "SnoopyWallpaperEnabled") }
+    }
+    public static var unifiedDisplaysEnabled: Bool {
+        get { storedBool(unifiedDisplaysEnabledKey) }
+        set { defaults.set(newValue, forKey: unifiedDisplaysEnabledKey) }
+    }
+    /// A non-empty manual weather condition used for testing scenes.
+    public static var weatherOverride: String? {
+        storedString(weatherOverrideKey).flatMap { $0.isEmpty ? nil : $0 }
+    }
     public static var weatherEnabled: Bool {
         get {
-            if defaults.object(forKey: weatherEnabledKey) != nil {
-                return defaults.bool(forKey: weatherEnabledKey)
-            }
-            return !(defaults.string(forKey: cityNameKey) ?? "").isEmpty
+            if storedValue(forKey: weatherEnabledKey) != nil { return storedBool(weatherEnabledKey) }
+            return !(storedString(cityNameKey) ?? "").isEmpty
         }
         set { defaults.set(newValue, forKey: weatherEnabledKey) }
     }
-
+    public static var weatherAutoLocation: Bool {
+        get {
+            if storedValue(forKey: "SnoopyWeatherAutoLocation") != nil { return storedBool("SnoopyWeatherAutoLocation") }
+            return (storedString(cityNameKey) ?? "").isEmpty
+        }
+        set { defaults.set(newValue, forKey: "SnoopyWeatherAutoLocation") }
+    }
+    public static var weatherRefreshHours: Int {
+        get { let hours = storedInteger("SnoopyWeatherRefreshHours"); return refreshHourChoices.contains(hours) ? hours : 1 }
+        set { defaults.set(refreshHourChoices.contains(newValue) ? newValue : 1, forKey: "SnoopyWeatherRefreshHours") }
+    }
+    public static var weatherProvider: SnoopyWeatherProvider {
+        get { SnoopyWeatherProvider(rawValue: storedString("SnoopyWeatherProvider") ?? "") ?? .openMeteo }
+        set { defaults.set(newValue.rawValue, forKey: "SnoopyWeatherProvider") }
+    }
+    public static var qweatherHost: String {
+        get { storedString("SnoopyQWeatherHost") ?? "" }
+        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "SnoopyQWeatherHost") }
+    }
+    public static var weatherStatus: String {
+        get { storedString("SnoopyWeatherStatus") ?? "尚未更新" }
+        set { defaults.set(newValue, forKey: "SnoopyWeatherStatus") }
+    }
+    public static func hasCredential(for provider: SnoopyWeatherProvider) -> Bool {
+        storedBool("SnoopyCredentialPresent.\(provider.rawValue)")
+    }
+    public static func setCredentialPresent(_ present: Bool, for provider: SnoopyWeatherProvider) {
+        defaults.set(present, forKey: "SnoopyCredentialPresent.\(provider.rawValue)")
+        defaults.set(UUID().uuidString, forKey: "SnoopyCredentialRevision.\(provider.rawValue)")
+    }
+    public static var weatherConfigurationIdentifier: String {
+        let location = weatherAutoLocation ? "system" : (storedString(cityNameKey) ?? "")
+        let revision = storedString("SnoopyCredentialRevision.\(weatherProvider.rawValue)") ?? ""
+        return [weatherProvider.rawValue, location, qweatherHost, String(weatherRefreshHours), revision].joined(separator: "|")
+    }
+    public static var weatherCacheDirectory: URL {
+        if let override = ProcessInfo.processInfo.environment["SNOOPY_WEATHER_CACHE_ROOT"] { return URL(fileURLWithPath: override, isDirectory: true) }
+        return AssetPackSupport.userHomeURL.appendingPathComponent("Library/Application Support/SNOOPY/Weather", isDirectory: true)
+    }
     public static func weatherSnapshot() -> SnoopyWeatherSnapshot? {
-        guard let data = defaults.data(forKey: weatherSnapshotKey) else { return nil }
-        return try? JSONDecoder().decode(SnoopyWeatherSnapshot.self, from: data)
+        readCache("weather.json", legacyKey: weatherSnapshotKey)
     }
-
     public static func save(weatherSnapshot: SnoopyWeatherSnapshot) {
-        if let data = try? JSONEncoder().encode(weatherSnapshot) {
-            defaults.set(data, forKey: weatherSnapshotKey)
-        }
+        saveCache(weatherSnapshot, file: "weather.json", legacyKey: weatherSnapshotKey)
     }
-
     public static func weatherLocation() -> SnoopyWeatherLocation? {
-        guard let data = defaults.data(forKey: weatherLocationKey) else { return nil }
-        return try? JSONDecoder().decode(SnoopyWeatherLocation.self, from: data)
+        let location: SnoopyWeatherLocation? = readCache("location.json", legacyKey: weatherLocationKey)
+        return location?.isValid == true ? location : nil
     }
-
     public static func save(weatherLocation: SnoopyWeatherLocation) {
-        if let data = try? JSONEncoder().encode(weatherLocation) {
-            defaults.set(data, forKey: weatherLocationKey)
+        guard weatherLocation.isValid else { return }
+        saveCache(weatherLocation, file: "location.json", legacyKey: weatherLocationKey)
+        // Preserve a user's manual city when automatic location changes.
+        if !weatherAutoLocation { defaults.set(weatherLocation.name, forKey: cityNameKey) }
+    }
+    private struct CachedValue {
+        let signature: String
+        let value: Any?
+    }
+    private static let cacheLock = NSLock()
+    private static var cachedValues: [String: CachedValue] = [:]
+    private static func readCache<T: Decodable>(_ file: String, legacyKey: String) -> T? {
+        let url = weatherCacheDirectory.appendingPathComponent(file)
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let modified = attributes[.modificationDate] as? Date,
+           let size = attributes[.size] as? NSNumber {
+            let signature = "\(modified.timeIntervalSince1970)|\(size)|\(attributes[.systemFileNumber] ?? "")"
+            cacheLock.lock()
+            let cached = cachedValues[url.path]
+            cacheLock.unlock()
+            if let cached, cached.signature == signature {
+                if let value = cached.value as? T { return value }
+                return (storedValue(forKey: legacyKey) as? Data).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+            }
+            let value = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+            cacheLock.lock()
+            if cachedValues.count > 4 { cachedValues.removeAll() }
+            cachedValues[url.path] = CachedValue(signature: signature, value: value)
+            cacheLock.unlock()
+            if let value { return value }
         }
-        defaults.set(weatherLocation.name, forKey: cityNameKey)
+        guard let data = storedValue(forKey: legacyKey) as? Data else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+    private static func saveCache<T: Encodable>(_ value: T, file: String, legacyKey: String) {
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        do {
+            try FileManager.default.createDirectory(at: weatherCacheDirectory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let url = weatherCacheDirectory.appendingPathComponent(file)
+            try data.write(to: url, options: .atomic)
+            cacheLock.lock(); cachedValues.removeValue(forKey: url.path); cacheLock.unlock()
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            defaults.removeObject(forKey: legacyKey)
+        } catch {
+            // Older sandboxed hosts can still retain a cache in their suite.
+            defaults.set(data, forKey: legacyKey)
+        }
     }
 }

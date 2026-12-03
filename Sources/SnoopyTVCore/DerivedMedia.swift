@@ -43,15 +43,6 @@ public struct DerivedMediaProxy: Codable, Sendable, Equatable {
         self.codec = codec
     }
 
-    /// AVFoundation can expose an empty drawable at exactly t=0 for an
-    /// HEVC-with-alpha proxy even though source frame zero is populated. The
-    /// first decoded 24 fps frame is available one frame later. Trimming that
-    /// decoder-only lead frame preserves the authored visual sequence and
-    /// prevents a transparent pulse at concatenation boundaries.
-    public var leadingDecodeTrim: TimeInterval {
-        guard containsAlpha, framesPerSecond > 0, frameCount > 2 else { return 0 }
-        return 1.0 / Double(framesPerSecond)
-    }
 }
 
 public struct DerivedMediaStore: Sendable {

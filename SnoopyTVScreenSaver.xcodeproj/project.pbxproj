@@ -29,6 +29,13 @@
 		A027 /* SelectionPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B030 /* SelectionPolicy.swift */; };
 		A028 /* WeatherSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B031 /* WeatherSupport.swift */; };
 		A029 /* SnoopyConfigurationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B032 /* SnoopyConfigurationController.swift */; };
+		A030 /* AssetPackSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B033 /* AssetPackSupport.swift */; };
+		A031 /* FrameScheduling.swift in Sources */ = {isa = PBXBuildFile; fileRef = B034 /* FrameScheduling.swift */; };
+		A032 /* CompanionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B035 /* CompanionBridge.swift */; };
+		A033 /* SharedDisplayCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B036 /* SharedDisplayCoordinator.swift */; };
+		A034 /* SettingsHeader.png in Resources */ = {isa = PBXBuildFile; fileRef = B037 /* SettingsHeader.png */; };
+		A035 /* GitHub.svg in Resources */ = {isa = PBXBuildFile; fileRef = B038 /* GitHub.svg */; };
+		A036 /* GitHub-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = B039 /* GitHub-LICENSE.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -57,6 +64,13 @@
 		B030 /* SelectionPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionPolicy.swift; sourceTree = "<group>"; };
 		B031 /* WeatherSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherSupport.swift; sourceTree = "<group>"; };
 		B032 /* SnoopyConfigurationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnoopyConfigurationController.swift; sourceTree = "<group>"; };
+		B033 /* AssetPackSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetPackSupport.swift; sourceTree = "<group>"; };
+		B034 /* FrameScheduling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameScheduling.swift; sourceTree = "<group>"; };
+		B035 /* CompanionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionBridge.swift; sourceTree = "<group>"; };
+		B036 /* SharedDisplayCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedDisplayCoordinator.swift; sourceTree = "<group>"; };
+		B037 /* SettingsHeader.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = SettingsHeader.png; sourceTree = "<group>"; };
+		B038 /* GitHub.svg */ = {isa = PBXFileReference; lastKnownFileType = image.svg; path = Icons/GitHub.svg; sourceTree = "<group>"; };
+		B039 /* GitHub-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Icons/GitHub-LICENSE.txt; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -99,6 +113,9 @@
 				B029 /* DerivedMedia.swift */,
 				B030 /* SelectionPolicy.swift */,
 				B031 /* WeatherSupport.swift */,
+				B033 /* AssetPackSupport.swift */,
+				B034 /* FrameScheduling.swift */,
+				B036 /* SharedDisplayCoordinator.swift */,
 			);
 			path = Sources/SnoopyTVCore;
 			sourceTree = "<group>";
@@ -108,6 +125,7 @@
 			children = (
 				B006 /* SnoopySaverView.swift */,
 				B032 /* SnoopyConfigurationController.swift */,
+				B035 /* CompanionBridge.swift */,
 				B010 /* Info.plist */,
 			);
 			path = ScreenSaver;
@@ -139,6 +157,9 @@
 				B023 /* ScreenSaverPreview.png */,
 				B024 /* halftone_pattern.png */,
 				B026 /* Assets.xcassets */,
+				B037 /* SettingsHeader.png */,
+				B038 /* GitHub.svg */,
+				B039 /* GitHub-LICENSE.txt */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -153,7 +174,7 @@
 				C002 /* Sources */,
 				C001 /* Frameworks */,
 				C003 /* Resources */,
-				C007 /* Copy Derived Media */,
+				C007 /* Build Companion */,
 			);
 			buildRules = (
 			);
@@ -201,32 +222,34 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A017 /* SnoopyAssets in Resources */,
 				A018 /* asset-index.json in Resources */,
 				A019 /* ScreenSaverPreview.png in Resources */,
 				A020 /* halftone_pattern.png in Resources */,
 				A023 /* Assets.xcassets in Resources */,
+				A034 /* SettingsHeader.png in Resources */,
+				A035 /* GitHub.svg in Resources */,
+				A036 /* GitHub-LICENSE.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		C007 /* Copy Derived Media */ = {
+		C007 /* Build Companion */ = {
 			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 12;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
 			files = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/.derived-media",
 			);
-			name = "Copy Derived Media";
+			name = "Build Companion";
 			outputPaths = (
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DerivedMedia/derived-media-index.json",
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/SnoopyCompanion.app/Contents/MacOS/SnoopyCompanion",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nSOURCE=\"$SRCROOT/.derived-media\"\nDEST=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/DerivedMedia\"\n\n";
+			shellScript = "set -eu\nrm -rf \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/SnoopyAssets\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/DerivedMedia\"\n/bin/bash \"$SRCROOT/scripts/build_companion.sh\" \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers/SnoopyCompanion.app\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -249,6 +272,10 @@
 				A027 /* SelectionPolicy.swift in Sources */,
 				A028 /* WeatherSupport.swift in Sources */,
 				A029 /* SnoopyConfigurationController.swift in Sources */,
+				A030 /* AssetPackSupport.swift in Sources */,
+				A031 /* FrameScheduling.swift in Sources */,
+				A033 /* SharedDisplayCoordinator.swift in Sources */,
+				A032 /* CompanionBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -283,7 +310,7 @@
 				DEVELOPMENT_TEAM = HUR49FVWF4;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES;
@@ -326,7 +353,7 @@
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = HUR49FVWF4;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES;
@@ -360,6 +387,7 @@
 				PRODUCT_NAME = SNOOPY;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_VERSION = 5.0;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				WRAPPER_EXTENSION = saver;
 			};
 			name = Debug;
@@ -371,7 +399,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 101;
+				CURRENT_PROJECT_VERSION = 115;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				"DEVELOPMENT_TEAM[sdk=macosx*]" = HUR49FVWF4;
@@ -380,7 +408,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = SNOOPY;
 				INSTALL_PATH = "/Library/Screen Savers";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.1;
+				MARKETING_VERSION = 1.1;
 				OTHER_CODE_SIGN_FLAGS = "--timestamp";
 				PRODUCT_BUNDLE_IDENTIFIER = com.dingdangnao.screensaver.snoopy;
 				PRODUCT_NAME = SNOOPY;

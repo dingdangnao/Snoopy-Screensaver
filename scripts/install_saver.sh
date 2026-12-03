@@ -1,0 +1,197 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+  echo '用法：install_saver.sh /path/SNOOPY.saver [--assets-source /path/Resources] [--derived-source /path/DerivedMedia] [--update-assets]' >&2
+  exit 2
+}
+[ "$#" -ge 1 ] || usage
+INSTALL_ARGUMENTS=("$@")
+PRODUCT="$1"
+shift
+[ -d "$PRODUCT/Contents" ] || usage
+PRODUCT="$(cd "$PRODUCT" && pwd -P)"
+if [ -e "$PRODUCT/Contents/Resources/SnoopyAssets" ] || [ -e "$PRODUCT/Contents/Resources/DerivedMedia" ]; then
+  echo '构建产物仍包含旧素材，请清理构建目录后重新构建。' >&2
+  exit 3
+fi
+PREPARE_ARGS=(--prepare-assets --allow-missing-assets)
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --update-assets) PREPARE_ARGS+=("$1"); shift ;;
+    --assets-source|--derived-source)
+      [ "$#" -ge 2 ] || usage
+      PREPARE_ARGS+=("$1" "$2"); shift 2 ;;
+    *) usage ;;
+  esac
+done
+
+# Keep a single lock across asset preparation, backup, replacement and launch.
+# lockf -k retains the inode so concurrent callers cannot lock different files
+# after unlink/recreate. The OS releases its lock even if installation crashes.
+SUPPORT="$HOME/Library/Application Support/SNOOPY"
+INSTALL_LOCK="$SUPPORT/program-install.lock"
+if [ "${SNOOPY_INSTALL_LOCK_PATH:-}" != "$INSTALL_LOCK" ]; then
+  mkdir -p "$SUPPORT"
+  if /usr/bin/lockf -k -s -t 0 "$INSTALL_LOCK" \
+      /usr/bin/env "SNOOPY_INSTALL_LOCK_PATH=$INSTALL_LOCK" \
+      /bin/bash "$0" "${INSTALL_ARGUMENTS[@]}"; then
+    exit 0
+  else
+    result=$?
+    if [ "$result" -eq 75 ]; then echo '另一安装程序正在运行，请等待完成。' >&2; fi
+    exit "$result"
+  fi
+fi
+
+COMPANION="$PRODUCT/Contents/Helpers/SnoopyCompanion.app"
+EXECUTABLE="$COMPANION/Contents/MacOS/SnoopyCompanion"
+[ -x "$EXECUTABLE" ] || { echo '主程序缺少 SnoopyCompanion' >&2; exit 3; }
+/usr/bin/codesign --verify --deep --strict "$COMPANION"
+
+# Before replacing programs, migrate an exact Snoopy.saver / SNOOPY.saver
+# larger than 7,000,000,000 logical bytes from the user's or /Library's
+# Screen Savers directory. A valid external pack remains untouched.
+# Without a pack, a program-only installation opens the asset setup screen.
+# Explicit asset imports and migration errors must still succeed before update.
+"$EXECUTABLE" "${PREPARE_ARGS[@]}"
+
+DEST="$HOME/Library/Screen Savers"
+APP_DEST="$HOME/Applications"
+APP_TARGET="$APP_DEST/SNOOPY.app"
+STAMP="$(date +%Y%m%d-%H%M%S)-$$"
+BACKUP="$SUPPORT/Backups/Savers-$STAMP"
+if [ -e "$APP_TARGET" ]; then
+  APP_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_TARGET/Contents/Info.plist" 2>/dev/null || true)"
+  if [ "$APP_IDENTIFIER" != com.dingdangnao.snoopy.companion ]; then
+    echo '应用程序目录中已存在另一个 SNOOPY.app，未替换。' >&2
+    exit 4
+  fi
+fi
+mkdir -p "$DEST" "$APP_DEST" "$BACKUP"
+STAGING="$(mktemp -d "$DEST/.SNOOPY-install.XXXXXX")"
+STAGED="$STAGING/SNOOPY.saver"
+APP_STAGING=""
+MOVED_FROM=()
+MOVED_TO=()
+NEW_PATHS=()
+COMMITTED=0
+COMPANION_WAS_RUNNING=0
+OLD_COMPANION="$DEST/SNOOPY.saver/Contents/Helpers/SnoopyCompanion.app"
+if [ -d "$APP_TARGET" ]; then OLD_COMPANION="$APP_TARGET"; fi
+REGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+cleanup() {
+  result=$?
+  if [ "$COMMITTED" -eq 0 ]; then
+    for installed in ${NEW_PATHS[@]+"${NEW_PATHS[@]}"}; do
+      "$REGISTER" -u "$installed" 2>/dev/null || true
+      rm -rf "$installed"
+    done
+    for ((i=${#MOVED_FROM[@]}-1; i>=0; i--)); do
+      if [ -d "${MOVED_TO[$i]}" ] && [ ! -e "${MOVED_FROM[$i]}" ]; then
+        mv "${MOVED_TO[$i]}" "${MOVED_FROM[$i]}" || true
+      fi
+      if [ -d "${MOVED_FROM[$i]}" ]; then
+        "$REGISTER" -f "${MOVED_FROM[$i]}" 2>/dev/null || true
+      fi
+    done
+    if [ "$COMPANION_WAS_RUNNING" -eq 1 ] && [ -d "$OLD_COMPANION" ]; then
+      /usr/bin/open -g "$OLD_COMPANION" --args --background 2>/dev/null || true
+    fi
+  fi
+  rm -rf "$STAGING"
+  if [ -n "$APP_STAGING" ]; then rm -rf "$APP_STAGING"; fi
+  exit "$result"
+}
+trap cleanup EXIT
+APP_STAGING="$(mktemp -d "$APP_DEST/.SNOOPY-install.XXXXXX")"
+STAGED_APP="$APP_STAGING/SNOOPY.app"
+/usr/bin/ditto "$PRODUCT" "$STAGED"
+/usr/bin/ditto "$COMPANION" "$STAGED_APP"
+# The bundles are copied without modification. Preserve their original signing
+# identity and any notarization ticket; a user's Mac must not re-sign a release.
+/usr/bin/codesign --verify --deep --strict "$STAGED"
+/usr/bin/codesign --verify --deep --strict "$STAGED_APP"
+[ -f "$STAGED/Contents/Resources/Assets.car" ]
+
+# A running companion holds the UI singleton lock and may retain the previous
+# saver executable. Stop it before moving that bundle, then launch the new app.
+COMPANION_PIDS=()
+while IFS= read -r pid; do
+  [ -n "$pid" ] && COMPANION_PIDS+=("$pid")
+done < <(pgrep -u "$(id -u)" -x SnoopyCompanion || true)
+if [ "${#COMPANION_PIDS[@]}" -gt 0 ]; then
+  COMPANION_WAS_RUNNING=1
+  if [ -x "$OLD_COMPANION/Contents/MacOS/SnoopyCompanion" ]; then
+    "$OLD_COMPANION/Contents/MacOS/SnoopyCompanion" --command quitForUpdate >/dev/null 2>&1 &
+  fi
+  for ((attempt=0; attempt<20; attempt++)); do
+    remaining=0
+    for pid in "${COMPANION_PIDS[@]}"; do
+      if kill -0 "$pid" 2>/dev/null; then remaining=1; fi
+    done
+    [ "$remaining" -eq 0 ] && break
+    sleep 0.25
+  done
+  for pid in "${COMPANION_PIDS[@]}"; do
+    if kill -0 "$pid" 2>/dev/null; then kill -TERM "$pid" 2>/dev/null || true; fi
+  done
+  for ((attempt=0; attempt<8; attempt++)); do
+    remaining=0
+    for pid in "${COMPANION_PIDS[@]}"; do
+      if kill -0 "$pid" 2>/dev/null; then remaining=1; fi
+    done
+    [ "$remaining" -eq 0 ] && break
+    sleep 0.25
+  done
+  if [ "$remaining" -ne 0 ]; then
+    echo '控制程序未退出，已保留原安装。' >&2
+    exit 4
+  fi
+fi
+pkill -x legacyScreenSaver 2>/dev/null || true
+shopt -s nullglob
+for previous in "$DEST"/*.saver; do
+  case "$(basename "$previous")" in Snoopy.saver|SNOOPY.saver) ;; *) continue ;; esac
+  [ -d "$previous" ] || continue
+  "$REGISTER" -u "$previous" 2>/dev/null || true
+  saved="$BACKUP/$(basename "$previous")"
+  MOVED_FROM+=("$previous")
+  MOVED_TO+=("$saved")
+  mv "$previous" "$saved"
+done
+if [ -d "$APP_TARGET" ]; then
+  "$REGISTER" -u "$APP_TARGET" 2>/dev/null || true
+  MOVED_FROM+=("$APP_TARGET")
+  MOVED_TO+=("$BACKUP/SNOOPY.app")
+  mv "$APP_TARGET" "$BACKUP/SNOOPY.app"
+fi
+# Another copy of this installer cannot enter here while INSTALL_LOCK is held.
+# Refuse an unexpected target created externally instead of nesting a .saver.
+if [ -e "$DEST/SNOOPY.saver" ] || [ -e "$APP_TARGET" ]; then
+  echo '安装目录已被其他程序占用，已保留原安装备份。' >&2
+  exit 4
+fi
+mv "$STAGED" "$DEST/SNOOPY.saver"
+NEW_PATHS+=("$DEST/SNOOPY.saver")
+mv "$STAGED_APP" "$APP_TARGET"
+NEW_PATHS+=("$APP_TARGET")
+"$REGISTER" -f "$DEST/SNOOPY.saver" 2>/dev/null || true
+# Register the canonical app last so Finder and Spotlight resolve the visible
+# application rather than the compatibility helper embedded in the saver.
+"$REGISTER" -f "$APP_TARGET" 2>/dev/null || true
+pkill -x legacyScreenSaver 2>/dev/null || true
+/usr/bin/open "$APP_TARGET"
+COMMITTED=1
+
+# Refresh discovery only after the new programs have launched successfully.
+# Killing the legacy extension alone leaves WallpaperAgent with a broken XPC
+# connection, so System Settings cannot list third-party screen savers.
+pkill -x -u "$(id -u)" WallpaperLegacyExtension 2>/dev/null || true
+pkill -x -u "$(id -u)" WallpaperAgent 2>/dev/null || true
+
+if [ -n "${TMPDIR:-}" ]; then
+  CACHE_ROOT="$(dirname "${TMPDIR%/}")/C/com.apple.wallpaper.extension.legacy/com.apple.wallpaper.legacy.thumbnails"
+  rm -f "$CACHE_ROOT/60267a63a5c4ec8b424ed1dd8f6742bd0c348613e92822888e50ca3d001980fb.png"
+fi
+printf '应用程序：%s\n屏幕保护程序：%s\n素材包：%s\n旧版本备份：%s\n' "$APP_TARGET" "$DEST/SNOOPY.saver" "$SUPPORT/AssetPack" "$BACKUP"

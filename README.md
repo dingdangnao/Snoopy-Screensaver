@@ -13,91 +13,61 @@
 
 # Snoopy Screensaver for macOS
 
-A macOS adaptation of the Snoopy screen saver from Apple TV.
+A macOS adaptation of the Snoopy screen saver from Apple TV, with an optional live desktop wallpaper and weather-aware scenes.
 
 > This is an unofficial project and is not affiliated with Apple, Peanuts Worldwide, or any other relevant rights holders.
 
-**Created by 叮噹鬧 | DINGDANGNAO**
+**Created by 叮噹鬧 | DINGDANGNAO** · built primarily with Codex 😂
 
-This project was built primarily with Codex 😂
+## Install
 
----
+Requires macOS 14 or later (Apple Silicon or Intel).
 
-## Download the Latest Version
+1. Download the installer and double-click the `.pkg`:
+   * [Google Drive](https://drive.google.com/file/d/1zl3f0EEWFcJw_gS6e96lo1ba6qe5-6TI/view?usp=sharing)
+   * [Baidu Netdisk](https://pan.baidu.com/s/1zWw7ZDcAb75JAsjp5x8G1Q?pwd=utpq), passcode: `utpq`
+2. Download the asset pack (about **7.2 GB**; this repository hosts no media):
+   * [Google Drive](https://drive.google.com/file/d/1nMUCcU_zkRBOaJ5IQS8BWdLUJLnOv4Ai/view?usp=sharing)
+   * [Quark Cloud Drive](https://pan.quark.cn/s/554975cdd205?pwd=vKiR), passcode: `vKiR`
+   * [Baidu Netdisk](https://pan.baidu.com/s/1sfme9oQ2ruLxBNSkK5SFOg), passcode: `53cm`
+3. Put the assets in `~/Library/Application Support/SNOOPY/AssetPack/` so that it contains `asset-index.json` (also in this repository's `Resources/`) and `SnoopyAssets/`. SNOOPY settings open after installation and offer an **Open Folder** button until the pack is found.
 
-Download the latest prebuilt version of **Snoopy Screensaver for macOS**:
-
-* [Google Drive](https://drive.google.com/file/d/1zl3f0EEWFcJw_gS6e96lo1ba6qe5-6TI/view?usp=sharing)
-* [Baidu Netdisk](https://pan.baidu.com/s/1zWw7ZDcAb75JAsjp5x8G1Q?pwd=utpq)  passcode: `utpq`
-
-After downloading, extract the archive and place the screen saver file in `~/Library/Screen Savers/`.
-
----
-
-## Project Contents
-
-This repository includes:
-
-* The screen saver playback engine
-* The Xcode project
-* Asset loading and playback logic
-
-This repository does not directly host any Snoopy videos, images, or other media assets.
-
-An additional asset package of approximately **7.2 GB** is required to run the project. After downloading and extracting it, place the `SnoopyAssets` folder inside the project's `Resources` directory.
-
-Example directory structure:
+The installer contains only the program and installs for the current user. Updates keep your assets and settings; a legacy `Snoopy.saver` larger than 7 GB has its embedded assets migrated automatically. Replaced programs and asset packs are kept in `~/Library/Application Support/SNOOPY/Backups/`.
 
 ```text
-SnoopyTVScreenSaver/
-├── Resources/
-│   └── SnoopyAssets/
-├── SnoopyTVScreenSaver.xcodeproj
-└── ...
+~/Library/Screen Savers/SNOOPY.saver
+~/Applications/SNOOPY.app                          # settings, wallpaper, weather
+~/Library/Application Support/SNOOPY/AssetPack/    # asset-index.json, SnoopyAssets/, DerivedMedia/ (optional)
 ```
 
-### Asset Package Downloads
+The asset links are provided solely for compatibility testing and technical research, with no guarantee of availability or integrity.
 
-* [Google Drive](https://drive.google.com/file/d/1nMUCcU_zkRBOaJ5IQS8BWdLUJLnOv4Ai/view?usp=sharing)
-* [Quark Cloud Drive](https://pan.quark.cn/s/554975cdd205?pwd=vKiR), passcode: `vKiR`
-* [Baidu Netdisk](https://pan.baidu.com/s/1sfme9oQ2ruLxBNSkK5SFOg), passcode: `53cm`
+## Features
 
-These download links are provided solely for project compatibility testing and technical research. No guarantee is made regarding link availability or file integrity.
+Open settings from `SNOOPY.app`, Spotlight, the menu bar icon, or the screen saver options.
 
----
+* **Desktop wallpaper** – plays the scenes behind your desktop icons; pauses during sleep, while the screen saver runs, or when the desktop is fully covered.
+* **Unified Displays** – plays the same scene on every display (off by default).
+* **Weather** – Open-Meteo (no key), Caiyun (Token), QWeather (API Key + API Host) or OpenWeather (API Key). Credentials are stored in Keychain; refresh every 1, 3, 5, 8 or 12 hours; use the system location or a city name.
+* **Menu bar icon** – shows location, weather and last update, and starts or stops the wallpaper. With the icon hidden and the wallpaper off, the app quits by itself when idle.
+* **Launch at Login** – off by default.
 
-## System Requirements
+## Build from Source
 
-* macOS 14 or later
-* Xcode
-* An Apple Silicon or Intel Mac
-
----
-
-## Building
-
-The project includes `SnoopyTVScreenSaver.xcodeproj` with a single Screen Saver target.
+Requires Xcode. For development, extract `SnoopyAssets` into `Resources/`.
 
 ```sh
-xcodebuild \
-  -project SnoopyTVScreenSaver.xcodeproj \
-  -scheme SnoopyTVScreenSaver \
-  -configuration Release \
-  ONLY_ACTIVE_ARCH=NO \
-  build
+./scripts/build_and_install.sh                  # build and install for the current user
+./scripts/build_and_install.sh --update-assets  # also replace the installed asset pack
+./scripts/package_pkg.sh                        # .release-archive/SNOOPY-<version>-update.pkg
+./scripts/package_release.sh                    # ZIP with "Install SNOOPY.command"
+./scripts/release.sh                            # Developer ID build, signed + notarized PKG
+swift test
 ```
 
-Supported processor architectures depend on the Xcode Build Settings and the resulting build output.
+Builds are ad-hoc signed by default. `release.sh` requires `SNOOPY_CODE_SIGN_IDENTITY` (Developer ID Application), `SNOOPY_INSTALLER_SIGN_IDENTITY` (Developer ID Installer) and `SNOOPY_NOTARY_PROFILE` (a `notarytool store-credentials` profile). An ad-hoc build may lose access to Keychain entries saved by a previous build; re-save the credentials in settings when prompted.
 
-If the project includes a post-build installation script, a successful build will install `SNOOPY.saver` to:
-
-```text
-~/Library/Screen Savers/
-```
-
-You can also install the screen saver manually by double-clicking the `.saver` file.
-
----
+`package_release.sh [saver] [zip] --include-assets /path/to/AssetPack` creates a complete ZIP; PKG installers are always program-only.
 
 ## Copyright and Disclaimer
 

@@ -4,17 +4,153 @@ import CoreVideo
 import ImageIO
 import ScreenSaver
 
+/// AppKit owns a view's backing contents and may clear them during a redraw.
+/// Keep decoded sequence frames on a separate layer throughout that redraw.
+private final class SnoopyFrameSequenceView: NSView {
+    let imageLayer = CALayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        installImageLayer()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        installImageLayer()
+    }
+
+    private func installImageLayer() {
+        wantsLayer = true
+        imageLayer.contentsGravity = .resize
+        imageLayer.frame = bounds
+        layer?.addSublayer(imageLayer)
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.frame = bounds
+        CATransaction.commit()
+    }
+}
+
+private final class SnoopyMissingAssetsView: NSView {
+    private let message = NSTextField(wrappingLabelWithString: "")
+    private let destination: String
+
+    init(frame: NSRect, destination: URL) {
+        self.destination = destination.path
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        message.textColor = .white
+        message.isSelectable = false
+        message.maximumNumberOfLines = 0
+        message.lineBreakMode = .byWordWrapping
+        message.cell?.usesSingleLineMode = false
+        message.setAccessibilityIdentifier("missing-assets-message")
+        addSubview(message)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let inset = min(40, min(bounds.width, bounds.height) * 0.1)
+        let available = bounds.insetBy(dx: inset, dy: inset)
+        let width = max(1, min(1000, available.width))
+        let title = "请将 SNOOPY 素材包放置到\n"
+        let text = title + destination + " 中。"
+        var fontSize = min(24, max(10, min(bounds.width, bounds.height) / 24))
+        var measured = NSSize.zero
+        var attributed = NSAttributedString(string: "")
+        repeat {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineBreakMode = .byWordWrapping
+            paragraph.lineSpacing = fontSize * 0.45
+            let value = NSMutableAttributedString(string: text, attributes: [
+                .font: NSFont.systemFont(ofSize: fontSize),
+                .foregroundColor: NSColor.white,
+                .paragraphStyle: paragraph,
+            ])
+            value.addAttribute(.font, value: NSFont.systemFont(ofSize: fontSize, weight: .medium),
+                               range: NSRange(location: 0, length: (title as NSString).length))
+            attributed = value
+            message.attributedStringValue = value
+            measured = message.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width,
+                                                                height: .greatestFiniteMagnitude)) ?? .zero
+            if measured.height + 4 <= available.height || fontSize <= 5 { break }
+            fontSize -= 0.5
+        } while true
+        message.attributedStringValue = attributed
+        let height = min(available.height, ceil(measured.height) + 4)
+        message.frame = NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
+                               width: width, height: height)
+    }
+}
+
 /// Offline Apple TV-style Snoopy screen saver. Full-screen active-scene videos
 /// and metadata-driven HEIC composites share one randomized playback queue.
 @objc(DingDangSnoopySaverView)
 final class SnoopySaverView: ScreenSaverView {
     private enum PlaybackKind { case video, composite }
-    private enum TransitionStage: String { case hide, reveal }
-    private enum PendingSceneStage {
+    private enum TransitionStage: String, Codable { case hide, reveal }
+    private enum PendingSceneStage: Codable {
         case activeScene(AssetRecord)
         case activeSceneWithReveal(AssetRecord, SceneTransitionSelection)
         case transition(TransitionStage, SceneTransitionSelection)
     }
+
+    /// Share the decision inputs, including recency and queued transitions,
+    /// rather than only a random seed. Rendering remains local to each screen.
+    private struct DisplayPlaybackSnapshot: Codable {
+        enum Event: String, Codable { case advance, idleEntry }
+        var event: Event
+        var sessionID: String
+        var previousRevision: String
+        var context: SelectionContext
+        var uptime: TimeInterval
+        var seed: UInt64
+        var memory: SelectionMemory
+        var sessionState: PlaybackSessionState
+        var pendingBasePoseID: String?
+        var pendingCharacterAssetIDs: [String]
+        var pendingIdleEntrySequence: CharacterPlaybackSequence?
+        var pendingSceneStages: [PendingSceneStage]
+        var currentPaletteAssetID: String?
+        var lastRevealTransitionPoseID: String?
+        var consecutiveTransitionsPreventingIdleSceneChange: Int
+        var idleSceneStartedAt: TimeInterval?
+        var idleSceneTargetDuration: TimeInterval
+        var idleSceneAnimationCount: Int
+        var idleSceneTargetAnimationCount: Int
+        var visitorScheduleTimes: [TimeInterval]
+        var nextVisitorScheduleIndex: Int
+        var idleSceneChangeRequested: Bool
+        var hasPlayedInitialActiveScene: Bool
+        var holdingActiveFrameForIdleEntry: Bool
+    }
+
+    private static let displaySyncNotification = Notification.Name("com.dingdangnao.snoopy.display-playback")
+    private static let screenSaverWillStopNotification = Notification.Name("com.apple.screensaver.willstop")
+    private var screenSaverStopObserver: NSObjectProtocol?
+    private var animationGeneration: UInt64 = 0
+    private var displayCoordinator: SharedDisplayCoordinator?
+    private var displaySyncTimer: Timer?
+    private var displaySyncObserver: NSObjectProtocol?
+    private var displaySessionID = UUID().uuidString
+    private var displaySyncRevision = ""
+    private var synchronizedContext: SelectionContext?
+    private var synchronizedDecisionUptime: TimeInterval?
+    private var applyingDisplaySnapshot = false
+    private var deferredDisplaySnapshot: (DisplayPlaybackSnapshot, String)?
+    private var awaitingDisplayRestart = false
+    private var lastDisplaySyncAttempt = Date.distantPast
+    private var usesUnifiedDisplays: Bool { !isPreview && SnoopyPreferences.unifiedDisplaysEnabled }
+    private var isDisplayFollower: Bool { displayCoordinator != nil && displayCoordinator?.isLeader == false }
+    private var decisionUptime: TimeInterval { synchronizedDecisionUptime ?? ProcessInfo.processInfo.systemUptime }
 
     private var store: AssetStore?
     private var derivedMediaStore: DerivedMediaStore?
@@ -45,9 +181,10 @@ final class SnoopySaverView: ScreenSaverView {
     private var compositeVideoHostView: NSView?
     private var retiringCompositePlayer: AVPlayer?
     private var retiringCompositeHostView: NSView?
-    private var retiringFrameView: NSImageView?
+    private var retiringFrameView: SnoopyFrameSequenceView?
     private var compositeVideoPlaceholderLayer: CALayer?
     private var compositeVideoReadyObservation: NSKeyValueObservation?
+    private var compositeBackdropReadyObservation: NSKeyValueObservation?
     private var compositeItemStatusObservation: NSKeyValueObservation?
     private var compositePrerollTimeout: DispatchWorkItem?
     private var compositePlaybackGeneration: UInt64 = 0
@@ -69,12 +206,18 @@ final class SnoopySaverView: ScreenSaverView {
     private var retiringTransitionHostView: NSView?
     private var holdingCompletedIdleEntrySurface = false
     private var transitionPrerollTimeout: DispatchWorkItem?
+    private var transitionRetryWorkItem: DispatchWorkItem?
+    private var transitionPreparationRetryCount = 0
     private var transitionPlaybackGeneration: UInt64 = 0
     private var transitionItemStatusObservations: [NSKeyValueObservation] = []
+    private var transitionDrawableObservations: [NSKeyValueObservation] = []
     private var transitionDrawablePoll: (() -> Void)?
     private var idleExitTransitionInProgress = false
     private var idleEntryRequestedWhileExiting = false
     private var holdingActiveFrameForIdleEntry = false
+    private static let idleEntryPreparationLead: TimeInterval = 1.5
+    private var idleEntryMovieTime: TimeInterval?
+    private var idleEntryStartScheduled = false
     private var playerEndObserver: NSObjectProtocol?
     private var playerFailureObserver: NSObjectProtocol?
     private var playerStallObserver: NSObjectProtocol?
@@ -86,10 +229,13 @@ final class SnoopySaverView: ScreenSaverView {
     private var frameSequenceIndex = 0
     private var frameSequenceGeneration: UInt64 = 0
     private var frameSequenceLastHostTime: UInt64 = 0
+    private let frameTickGate = FrameTickGate()
     private var frameSequenceMaxPixelSize = 0
     private var frameSequenceVisitorControlsCompletion = false
     private var frameSequenceDecodeMisses = 0
     private var frameDrawablePoll: (() -> Void)?
+    private var frameBackdropReadyObservation: NSKeyValueObservation?
+    private var framePrerollTimeout: DispatchWorkItem?
     private var memoryPressureSource: DispatchSourceMemoryPressure?
     private var backgroundColorView: NSView?
     private var halftoneView: NSImageView?
@@ -101,18 +247,15 @@ final class SnoopySaverView: ScreenSaverView {
     private var backgroundVideoReadyObservation: NSKeyValueObservation?
     private var backgroundVideoPlaceholderLayer: CALayer?
     private var overlayView: NSView?
-    private var frameView: NSImageView?
+    private var frameView: SnoopyFrameSequenceView?
     private var backgroundSprite: SpriteRecord?
     private var foregroundSprite: SpriteRecord?
     private var frameGeneration: UInt64 = 0
-    private let frameDecodeLock = NSLock()
-    private var pendingFrameKeys = Set<String>()
-    private let decodedFrameCache: NSCache<NSString, CGImage> = {
-        let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 32 * 1024 * 1024
-        cache.countLimit = 8
-        return cache
-    }()
+    private var framePrefetchCount: Int { isPreview ? 2 : 4 }
+    private lazy var decodedFrameCache = DecodedFrameCache<CGImage>(
+        byteLimit: (isPreview ? 8 : 32) * 1024 * 1024,
+        countLimit: framePrefetchCount
+    )
     private let frameDecodeQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "com.dingdangnao.snoopy.frame-decode"
@@ -129,8 +272,12 @@ final class SnoopySaverView: ScreenSaverView {
     private var currentAssetID: String?
     private var startupFadeView: NSView?
     private var startupFadeHasBegun = false
-    private var weatherRefreshTask: Task<Void, Never>?
+    private var missingAssetsView: SnoopyMissingAssetsView?
+    private var missingAssetsTimer: Timer?
+    private let companionUsageID = UUID().uuidString
+    private var lastCompanionHeartbeat = Date.distantPast
     private lazy var configurationController = SnoopyConfigurationController()
+    private lazy var settingsHandoffController = SnoopySettingsHandoffController()
 
     @objc(initWithFrame:isPreview:)
     override init?(frame: NSRect, isPreview: Bool) {
@@ -144,7 +291,7 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func configureView() {
-        animationTimeInterval = 1.0 / 30.0
+        animationTimeInterval = 1
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
         installMemoryPressureHandler()
@@ -182,8 +329,83 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     override func startAnimation() {
+        guard isStopping else { return }
         super.startAnimation()
+        installMemoryPressureHandler()
         isStopping = false
+        animationGeneration &+= 1
+        observeScreenSaverStop()
+        resetPlaybackSession()
+        // A stopped or newly-created view may outlive an externally removed pack.
+        loadStore()
+        guard store != nil else {
+            showMissingAssets()
+            startMissingAssetsMonitoring()
+            return
+        }
+        beginAvailablePlayback()
+    }
+
+    /// loginwindow posts willstop when the saver is dismissed, but the macOS 14+
+    /// legacyScreenSaver host can keep views animating for some time without
+    /// calling stopAnimation. Stop decoding and release display leadership
+    /// shortly after. Previews and the companion's desktop views are not part of it.
+    private func observeScreenSaverStop() {
+        guard !isPreview, !SnoopyCompanionBridge.isCompanion, screenSaverStopObserver == nil else { return }
+        screenSaverStopObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Self.screenSaverWillStopNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let generation = self?.animationGeneration else { return }
+            // Let the system's dismissal fade finish over the current frame.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, !self.isStopping, self.animationGeneration == generation else { return }
+                NSLog("SnoopyTVScreenSaver: screen saver stopped without stopAnimation; stopping playback")
+                self.stopAnimation()
+            }
+        }
+    }
+
+    private func beginAvailablePlayback() {
+        missingAssetsTimer?.invalidate()
+        missingAssetsTimer = nil
+        missingAssetsView?.removeFromSuperview()
+        missingAssetsView = nil
+        installStartupFade()
+        refreshWeatherIfNeeded()
+        startDisplaySynchronization()
+        if displayCoordinator == nil {
+            cancelPendingAdvance()
+            playNext()
+        }
+    }
+
+    private func showMissingAssets() {
+        startupFadeView?.removeFromSuperview()
+        startupFadeView = nil
+        startupFadeHasBegun = false
+        layer?.backgroundColor = NSColor.black.cgColor
+        guard missingAssetsView == nil else { return }
+        let message = SnoopyMissingAssetsView(frame: bounds, destination: AssetPackSupport.runtimeRoot)
+        message.autoresizingMask = [.width, .height]
+        addSubview(message, positioned: .above, relativeTo: nil)
+        missingAssetsView = message
+    }
+
+    private func startMissingAssetsMonitoring() {
+        guard missingAssetsTimer == nil else { return }
+        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+            guard let self, !self.isStopping else { return }
+            self.loadStore()
+            guard self.store != nil else { return }
+            self.resetPlaybackSession()
+            self.beginAvailablePlayback()
+        }
+        timer.tolerance = 1
+        missingAssetsTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func resetPlaybackSession() {
         seed = UInt64.random(in: UInt64.min...UInt64.max)
         sessionState = PlaybackSessionState()
         pendingBasePoseID = nil
@@ -200,29 +422,285 @@ final class SnoopySaverView: ScreenSaverView {
         nextVisitorScheduleIndex = 0
         idleSceneChangeRequested = false
         hasPlayedInitialActiveScene = false
-        installStartupFade()
-        // Start identically in Preview and full-screen mode. The first media
-        // tree installs synchronously and its decoded first-frame placeholder
-        // remains visible during AVPlayer preroll; no poster/cover interstitial.
-        refreshWeatherIfNeeded()
-        playNext()
+        holdingActiveFrameForIdleEntry = false
+        synchronizedContext = nil
+        synchronizedDecisionUptime = nil
+        deferredDisplaySnapshot = nil
+        awaitingDisplayRestart = false
+    }
+
+    private func startDisplaySynchronization() {
+        guard !isPreview else { return }
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            self?.updateDisplaySynchronization()
+        }
+        timer.tolerance = 0.025
+        displaySyncTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        displaySyncObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Self.displaySyncNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.updateDisplaySynchronization() }
+        updateDisplaySynchronization()
+    }
+
+    private func stopDisplaySynchronization() {
+        displaySyncTimer?.invalidate()
+        displaySyncTimer = nil
+        if let displaySyncObserver { DistributedNotificationCenter.default().removeObserver(displaySyncObserver) }
+        displaySyncObserver = nil
+        displayCoordinator?.stop()
+        displayCoordinator = nil
+        displaySyncRevision = ""
+        synchronizedContext = nil
+        synchronizedDecisionUptime = nil
+        deferredDisplaySnapshot = nil
+        awaitingDisplayRestart = false
+        lastDisplaySyncAttempt = .distantPast
+    }
+
+    private func updateDisplaySynchronization() {
+        guard !isStopping, !applyingDisplaySnapshot else { return }
+        guard usesUnifiedDisplays else {
+            if displayCoordinator != nil {
+                displayCoordinator?.stop()
+                displayCoordinator = nil
+                displaySyncRevision = ""
+                lastDisplaySyncAttempt = .distantPast
+                cancelPendingAdvance()
+                cleanCurrentPlayback()
+                resetPlaybackSession()
+                playNext()
+            }
+            return
+        }
+        do {
+            if displayCoordinator == nil {
+                guard Date().timeIntervalSince(lastDisplaySyncAttempt) >= 5 else { return }
+                lastDisplaySyncAttempt = .now
+                displayCoordinator = try SharedDisplayCoordinator(
+                    directory: SharedDisplayCoordinator.playbackDirectory(
+                        preferred: SnoopyCompanionBridge.runtimeRoot.appendingPathComponent("DisplayPlayback")
+                    ),
+                    group: SnoopyCompanionBridge.isCompanion ? "wallpaper" : "screensaver"
+                )
+                cancelPendingAdvance()
+            }
+            guard let update = try displayCoordinator?.poll() else { return }
+            if update.restartRequested, update.isLeader {
+                // A new/returning display joins at a common scene boundary.
+                // This also recovers ownership when its previous host exits.
+                cancelPendingAdvance()
+                cleanCurrentPlayback()
+                resetPlaybackSession()
+                displaySessionID = UUID().uuidString
+                displaySyncRevision = ""
+                playNext()
+            } else if !update.isLeader, let payload = update.payload {
+                let snapshot = try JSONDecoder().decode(DisplayPlaybackSnapshot.self, from: payload)
+                applyDisplaySnapshot(snapshot, revision: update.revision)
+            }
+        } catch {
+            // A sandbox denying the shared directory must not black out the
+            // saver. Retry coordination later while local playback continues.
+            NSLog("SnoopyTVScreenSaver: display coordination unavailable; retrying")
+            displayCoordinator?.stop()
+            displayCoordinator = nil
+            displaySyncRevision = ""
+            synchronizedContext = nil
+            synchronizedDecisionUptime = nil
+            if !isPlaying { scheduleNext(after: 0.05) }
+        }
+    }
+
+    private func publishDisplaySnapshot(_ event: DisplayPlaybackSnapshot.Event) {
+        guard let coordinator = displayCoordinator, coordinator.isLeader else { return }
+        synchronizedContext = nil
+        let context = currentContext()
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let snapshot = DisplayPlaybackSnapshot(
+            event: event, sessionID: displaySessionID, previousRevision: displaySyncRevision,
+            context: context, uptime: uptime,
+            seed: seed, memory: memory, sessionState: sessionState,
+            pendingBasePoseID: pendingBasePoseID, pendingCharacterAssetIDs: pendingCharacterAssetIDs,
+            pendingIdleEntrySequence: pendingIdleEntrySequence, pendingSceneStages: pendingSceneStages,
+            currentPaletteAssetID: currentPaletteAssetID, lastRevealTransitionPoseID: lastRevealTransitionPoseID,
+            consecutiveTransitionsPreventingIdleSceneChange: consecutiveTransitionsPreventingIdleSceneChange,
+            idleSceneStartedAt: idleSceneStartedAt, idleSceneTargetDuration: idleSceneTargetDuration,
+            idleSceneAnimationCount: idleSceneAnimationCount, idleSceneTargetAnimationCount: idleSceneTargetAnimationCount,
+            visitorScheduleTimes: visitorScheduleTimes, nextVisitorScheduleIndex: nextVisitorScheduleIndex,
+            idleSceneChangeRequested: idleSceneChangeRequested, hasPlayedInitialActiveScene: hasPlayedInitialActiveScene,
+            holdingActiveFrameForIdleEntry: holdingActiveFrameForIdleEntry
+        )
+        synchronizedContext = context
+        synchronizedDecisionUptime = uptime
+        do {
+            displaySyncRevision = try coordinator.publish(JSONEncoder().encode(snapshot))
+            DistributedNotificationCenter.default().postNotificationName(
+                Self.displaySyncNotification, object: nil, userInfo: nil, deliverImmediately: true
+            )
+        } catch {
+            NSLog("SnoopyTVScreenSaver: could not share playback decision")
+        }
+    }
+
+    @discardableResult
+    private func requestDisplayRestart() -> Bool {
+        guard let displayCoordinator else { return false }
+        if !awaitingDisplayRestart { try? displayCoordinator.requestRestart() }
+        awaitingDisplayRestart = true
+        cancelPendingAdvance()
+        return true
+    }
+
+    private func applyDisplaySnapshot(_ snapshot: DisplayPlaybackSnapshot, revision: String) {
+        guard !isStopping else { return }
+        let beginsSession = snapshot.previousRevision.isEmpty
+        let followsCurrent = snapshot.sessionID == displaySessionID
+            && snapshot.previousRevision == displaySyncRevision
+        guard beginsSession || (!awaitingDisplayRestart && followsCurrent) else {
+            // Notifications can coalesce while a screen is decoding. Never
+            // apply a transition against a renderer from an older decision.
+            requestDisplayRestart()
+            deferredDisplaySnapshot = nil
+            return
+        }
+        // A slower screen may still be revealing the movie when the leader
+        // enters Hide. Apply that decision after Reveal has restored its local
+        // layer tree; ordinary follower boundary callbacks remain disabled.
+        if snapshot.event == .idleEntry, idleExitTransitionInProgress {
+            deferredDisplaySnapshot = (snapshot, revision)
+            return
+        }
+        deferredDisplaySnapshot = nil
+        applyingDisplaySnapshot = true
+        defer { applyingDisplaySnapshot = false }
+        cancelPendingAdvance()
+        if displaySessionID != snapshot.sessionID {
+            cleanCurrentPlayback()
+            resetPlaybackSession()
+            displaySessionID = snapshot.sessionID
+        }
+        displaySyncRevision = revision
+        synchronizedContext = snapshot.context
+        synchronizedDecisionUptime = snapshot.uptime
+        seed = snapshot.seed
+        memory = snapshot.memory
+        sessionState = snapshot.sessionState
+        pendingBasePoseID = snapshot.pendingBasePoseID
+        pendingCharacterAssetIDs = snapshot.pendingCharacterAssetIDs
+        pendingIdleEntrySequence = snapshot.pendingIdleEntrySequence
+        pendingSceneStages = snapshot.pendingSceneStages
+        currentPaletteAssetID = snapshot.currentPaletteAssetID
+        lastRevealTransitionPoseID = snapshot.lastRevealTransitionPoseID
+        consecutiveTransitionsPreventingIdleSceneChange = snapshot.consecutiveTransitionsPreventingIdleSceneChange
+        idleSceneStartedAt = snapshot.idleSceneStartedAt
+        idleSceneTargetDuration = snapshot.idleSceneTargetDuration
+        idleSceneAnimationCount = snapshot.idleSceneAnimationCount
+        idleSceneTargetAnimationCount = snapshot.idleSceneTargetAnimationCount
+        visitorScheduleTimes = snapshot.visitorScheduleTimes
+        nextVisitorScheduleIndex = snapshot.nextVisitorScheduleIndex
+        idleSceneChangeRequested = snapshot.idleSceneChangeRequested
+        hasPlayedInitialActiveScene = snapshot.hasPlayedInitialActiveScene
+        holdingActiveFrameForIdleEntry = snapshot.holdingActiveFrameForIdleEntry
+        switch snapshot.event {
+        case .advance: playNext()
+        case .idleEntry:
+            guard playerLayer != nil else {
+                requestDisplayRestart()
+                return
+            }
+            isPlaying = true
+            beginPendingIdleEntryTransition()
+        }
     }
 
     override func stopAnimation() {
         isStopping = true
+        if let screenSaverStopObserver { DistributedNotificationCenter.default().removeObserver(screenSaverStopObserver) }
+        screenSaverStopObserver = nil
+        missingAssetsTimer?.invalidate()
+        missingAssetsTimer = nil
+        stopDisplaySynchronization()
         startupFadeView?.removeFromSuperview()
         startupFadeView = nil
         startupFadeHasBegun = false
-        weatherRefreshTask?.cancel()
-        weatherRefreshTask = nil
+        SnoopyCompanionBridge.setUsage(id: companionUsageID, active: false, kind: isPreview ? "preview" : "screensaver")
         cancelPendingAdvance()
         cleanCurrentPlayback()
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
         super.stopAnimation()
+    }
+
+    deinit {
+        missingAssetsTimer?.invalidate()
+        displaySyncTimer?.invalidate()
+        if let displaySyncObserver { DistributedNotificationCenter.default().removeObserver(displaySyncObserver) }
+        if let screenSaverStopObserver { DistributedNotificationCenter.default().removeObserver(screenSaverStopObserver) }
+        displayCoordinator?.stop()
+        frameTickGate.stop()
+        if let frameDisplayLink { CVDisplayLinkStop(frameDisplayLink) }
+        SnoopyCompanionBridge.setUsage(id: companionUsageID, active: false, kind: isPreview ? "preview" : "screensaver")
+        advanceWorkItem?.cancel()
+        watchdogWorkItem?.cancel()
+        framePrerollTimeout?.cancel()
+        compositePrerollTimeout?.cancel()
+        transitionPrerollTimeout?.cancel()
+        transitionRetryWorkItem?.cancel()
+        frameDecodeQueue.cancelAllOperations()
+        decodedFrameCache.invalidate(clearCache: true)
+        memoryPressureSource?.cancel()
+        if let observer = playerBoundaryObserver { player?.removeTimeObserver(observer) }
+        for observer in [playerEndObserver, playerFailureObserver, playerStallObserver,
+                         visitorEndObserver, transitionEndObserver].compactMap({ $0 }) {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        [player, retiringCompositePlayer, visitorPlayer, backgroundVideoPlayer]
+            .compactMap { $0 }.forEach { teardownPlayer($0) }
+        (transitionPlayers + retiringTransitionPlayers).forEach { teardownPlayer($0) }
+    }
+
+    /// Read by the host and smoke harness without retaining player objects.
+    @objc var playbackDiagnostics: NSDictionary {
+        let stats = decodedFrameCache.statistics
+        let allPlayers = [player, retiringCompositePlayer, visitorPlayer, backgroundVideoPlayer]
+            .compactMap { $0 } + transitionPlayers + retiringTransitionPlayers
+        return [
+            "stopped": isStopping,
+            "assetsAvailable": store != nil,
+            "missingAssetsVisible": missingAssetsView != nil,
+            "missingAssetsMonitoring": missingAssetsTimer != nil,
+            "unifiedDisplaysEnabled": usesUnifiedDisplays,
+            "displaySyncRole": displayCoordinator.map { $0.isLeader ? "leader" : "follower" } ?? "independent",
+            "displaySyncRevision": displaySyncRevision,
+            "displaySyncDirectory": displayCoordinator?.coordinationDirectory.path ?? "",
+            "currentAssetID": currentAssetID ?? "",
+            "idleSceneID": sessionState.currentIdleSceneID ?? "",
+            "paletteID": currentPaletteAssetID ?? "",
+            "activePlayers": Set(allPlayers.filter { $0.currentItem != nil }.map(ObjectIdentifier.init)).count,
+            "cachedFrameBytes": stats.bytes,
+            "cachedFrames": stats.count,
+            "pendingDecodes": stats.pending,
+            "decodeOperations": frameDecodeQueue.operationCount,
+            "pendingFrameTicks": frameTickGate.pendingCount,
+            "displayLinkActive": frameDisplayLink != nil,
+            "advanceScheduled": advanceWorkItem != nil,
+            "watchdogScheduled": watchdogWorkItem != nil,
+            "preparationScheduled": framePrerollTimeout != nil || compositePrerollTimeout != nil
+                || transitionPrerollTimeout != nil || transitionRetryWorkItem != nil,
+        ]
     }
 
     override var hasConfigureSheet: Bool { true }
 
-    override var configureSheet: NSWindow? { configurationController.window }
+    override var configureSheet: NSWindow? {
+        // The system requires a real sheet; it hands off to the companion's
+        // shared settings window after the host presents it.
+        if SnoopyCompanionBridge.isCompanion || SnoopyCompanionBridge.isDisabled {
+            return configurationController.window
+        }
+        return settingsHandoffController.window
+    }
 
     override func draw(_ rect: NSRect) {
         (layer?.backgroundColor.map(NSColor.init(cgColor:)) ?? NSColor.black)?.setFill()
@@ -230,56 +708,26 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     override func animateOneFrame() {
-        if !isStopping, !isPlaying, advanceWorkItem == nil {
+        guard !isStopping, store != nil else { return }
+        if !isStopping, Date().timeIntervalSince(lastCompanionHeartbeat) >= 60 { refreshWeatherIfNeeded() }
+        if !isStopping, !isPlaying, advanceWorkItem == nil, !isDisplayFollower {
             scheduleNext(after: 0.05)
         }
     }
 
     private func loadStore() {
-        let defaults = SnoopyPreferences.defaults
-        let configuredPath = defaults.string(forKey: SnoopyPreferences.assetIndexPathKey)
-        // The published saver is self-contained and no longer has a settings
-        // UI. Prefer its bundled index so a stale path saved by an older build
-        // cannot leave the screen black after the source tree is moved.
-        let compatibleConfiguredPath = configuredPath.flatMap {
-            FileManager.default.fileExists(atPath: $0) ? $0 : nil
-        }
-        let path = defaultIndexURL()?.path ?? compatibleConfiguredPath
-        guard let path else {
-            NSLog("SnoopyTVScreenSaver: 未找到 asset-index.json")
+        let resources = Bundle(for: Self.self).resourceURL
+        let sourceRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        guard let location = AssetPackSupport.resolveForPlayback(bundleResourcesURL: resources, sourceRootURL: sourceRoot) else {
+            store = nil; playbackGraph = nil; derivedMediaStore = nil
+            if missingAssetsView == nil { NSLog("SnoopyTVScreenSaver: 素材包不可用") }
+            showMissingAssets()
             return
         }
-        do {
-            store = try AssetStore(indexURL: URL(fileURLWithPath: path))
-            playbackGraph = store.map { PlaybackGraph(assets: $0.index.assets) }
-            let bundledDerived = Bundle(for: Self.self).resourceURL?.appendingPathComponent("DerivedMedia", isDirectory: true)
-            let sourceDerived = URL(fileURLWithPath: #filePath)
-                .deletingLastPathComponent().deletingLastPathComponent()
-                .appendingPathComponent(".derived-media", isDirectory: true)
-            if ProcessInfo.processInfo.environment["SNOOPY_DISABLE_DERIVED_MEDIA"] == "1" {
-                derivedMediaStore = nil
-            } else {
-                derivedMediaStore = [bundledDerived, sourceDerived].compactMap { $0 }
-                    .lazy.compactMap(DerivedMediaStore.init(root:)).first
-            }
-            NSLog("SnoopyTVScreenSaver: derived proxies=%ld", derivedMediaStore?.index.proxies.count ?? 0)
-            if configuredPath != nil, compatibleConfiguredPath == nil {
-                defaults.removeObject(forKey: SnoopyPreferences.assetIndexPathKey)
-            }
-        } catch {
-            NSLog("SnoopyTVScreenSaver: %@", error.localizedDescription)
-        }
-    }
-
-    private func defaultIndexURL() -> URL? {
-        let bundleIndex = Bundle(for: Self.self).url(forResource: "asset-index", withExtension: "json")
-        let sourceIndex = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Resources/asset-index.json")
-        return [bundleIndex, sourceIndex].compactMap { $0 }.first {
-            FileManager.default.fileExists(atPath: $0.path)
-        }
+        store = location.assetStore
+        playbackGraph = PlaybackGraph(assets: location.assetStore.index.assets)
+        derivedMediaStore = ProcessInfo.processInfo.environment["SNOOPY_DISABLE_DERIVED_MEDIA"] == "1"
+            ? nil : location.derivedMediaRoot.flatMap(DerivedMediaStore.init(root:))
     }
 
     private func halftoneImageURL() -> URL? {
@@ -294,7 +742,7 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func scheduleNext(after delay: TimeInterval) {
-        guard !isStopping else { return }
+        guard !isStopping, store != nil, !isDisplayFollower else { return }
         advanceWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -342,9 +790,7 @@ final class SnoopySaverView: ScreenSaverView {
         frameDrawablePoll = nil
         frameGeneration &+= 1
         frameDecodeQueue.cancelAllOperations()
-        frameDecodeLock.lock()
-        pendingFrameKeys.removeAll()
-        frameDecodeLock.unlock()
+        decodedFrameCache.invalidate(clearCache: isStopping)
         if let observer = playerEndObserver { NotificationCenter.default.removeObserver(observer) }
         if let observer = playerFailureObserver { NotificationCenter.default.removeObserver(observer) }
         if let observer = playerStallObserver { NotificationCenter.default.removeObserver(observer) }
@@ -359,11 +805,16 @@ final class SnoopySaverView: ScreenSaverView {
         transitionEndObserver = nil
         transitionPrerollTimeout?.cancel()
         transitionPrerollTimeout = nil
+        transitionRetryWorkItem?.cancel()
+        transitionRetryWorkItem = nil
+        transitionPreparationRetryCount = 0
         transitionItemStatusObservations.removeAll()
+        transitionDrawableObservations.removeAll()
         transitionDrawablePoll = nil
         transitionPlaybackGeneration &+= 1
         idleExitTransitionInProgress = false
         idleEntryRequestedWhileExiting = false
+        idleEntryStartScheduled = false
         if holdingCompletedIdleEntrySurface, transitionHostView != nil {
             retirePreviousTransitionSurface()
             transitionPlayers.forEach { $0.pause() }
@@ -400,6 +851,7 @@ final class SnoopySaverView: ScreenSaverView {
             teardownPlayerLayer(playerLayer)
             playerLayer = nil
             activeVideoAssetID = nil
+            idleEntryMovieTime = nil
             holdingActiveFrameForIdleEntry = false
         }
         if preservingIdleComposite {
@@ -428,6 +880,7 @@ final class SnoopySaverView: ScreenSaverView {
             frameView = nil
         }
         compositeVideoReadyObservation = nil
+        compositeBackdropReadyObservation = nil
         compositeItemStatusObservation = nil
         compositePrerollTimeout?.cancel()
         compositePrerollTimeout = nil
@@ -470,10 +923,7 @@ final class SnoopySaverView: ScreenSaverView {
         source.setEventHandler { [weak self] in
             guard let self else { return }
             self.frameDecodeQueue.cancelAllOperations()
-            self.frameDecodeLock.lock()
-            self.pendingFrameKeys.removeAll()
-            self.frameDecodeLock.unlock()
-            self.decodedFrameCache.removeAllObjects()
+            self.decodedFrameCache.invalidate(clearCache: true)
             NSLog("SnoopyTVScreenSaver: cleared HEIC prefetch cache after memory pressure")
         }
         source.resume()
@@ -481,9 +931,13 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func stopFrameDisplayLink() {
+        frameTickGate.stop()
         if let frameDisplayLink { CVDisplayLinkStop(frameDisplayLink) }
         frameDisplayLink = nil
         frameDrawablePoll = nil
+        frameBackdropReadyObservation = nil
+        framePrerollTimeout?.cancel()
+        framePrerollTimeout = nil
         frameSequenceURLs.removeAll(keepingCapacity: false)
         frameSequenceIndex = 0
         frameSequenceLastHostTime = 0
@@ -617,7 +1071,10 @@ final class SnoopySaverView: ScreenSaverView {
         transitionEndObserver = nil
         transitionPrerollTimeout?.cancel()
         transitionPrerollTimeout = nil
+        transitionRetryWorkItem?.cancel()
+        transitionRetryWorkItem = nil
         transitionItemStatusObservations.removeAll()
+        transitionDrawableObservations.removeAll()
         transitionDrawablePoll = nil
         transitionPlaybackGeneration &+= 1
         teardownPlayerLayers(in: transitionHostView?.layer)
@@ -658,16 +1115,19 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func currentContext() -> SelectionContext {
+        if let synchronizedContext { return synchronizedContext }
         let now = Date()
-        let override = SnoopyPreferences.defaults.string(forKey: SnoopyPreferences.weatherOverrideKey)
-            .flatMap { $0.isEmpty ? nil : $0 }
+        let override = SnoopyPreferences.weatherOverride
         let snapshot = SnoopyPreferences.weatherEnabled
-            ? SnoopyPreferences.weatherSnapshot().flatMap { $0.isUsable ? $0 : nil }
+            ? SnoopyPreferences.weatherSnapshot().flatMap { snapshot in
+                snapshot.matches(provider: SnoopyPreferences.weatherProvider, location: SnoopyPreferences.weatherLocation(),
+                                 configurationIdentifier: SnoopyPreferences.weatherConfigurationIdentifier) && snapshot.isUsable ? snapshot : nil
+            }
             : nil
-        let weather = override.map { Set([$0]) } ?? Set(snapshot?.conditions ?? [])
+        let weather = override.map { Set([$0]) } ?? Set(snapshot?.schedulingConditions(at: now) ?? [])
         return SelectionContext(
             date: now,
-            timeOfDay: currentTimeOfDay(),
+            timeOfDay: currentTimeOfDay(at: now),
             routine: SnoopyCalendarResolver.routine(for: now),
             routineConditions: SnoopyCalendarResolver.routineConditions(for: now),
             weatherConditions: weather,
@@ -680,40 +1140,16 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func refreshWeatherIfNeeded() {
-        guard SnoopyPreferences.weatherEnabled else { return }
-        if let snapshot = SnoopyPreferences.weatherSnapshot(), !snapshot.needsRefresh { return }
-        let city = SnoopyPreferences.defaults.string(forKey: SnoopyPreferences.cityNameKey)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard SnoopyPreferences.weatherLocation() != nil || city.count >= 2 else { return }
-        weatherRefreshTask?.cancel()
-        weatherRefreshTask = Task {
-            do {
-                let client = SnoopyWeatherClient()
-                let location: SnoopyWeatherLocation
-                if let saved = SnoopyPreferences.weatherLocation() {
-                    location = saved
-                } else {
-                    location = try await client.resolve(city: city)
-                    guard !Task.isCancelled else { return }
-                    SnoopyPreferences.save(weatherLocation: location)
-                }
-                let snapshot = try await client.fetch(location: location)
-                guard !Task.isCancelled else { return }
-                SnoopyPreferences.save(weatherSnapshot: snapshot)
-                NSLog("SnoopyTVScreenSaver: weather refreshed location=%@ source=%@ conditions=%@",
-                      location.name, snapshot.source ?? "unknown", snapshot.conditions.joined(separator: ","))
-            } catch {
-                if !Task.isCancelled {
-                    NSLog("SnoopyTVScreenSaver: weather refresh failed: %@", error.localizedDescription)
-                }
-            }
-        }
+        guard store != nil else { return }
+        lastCompanionHeartbeat = .now
+        SnoopyCompanionBridge.setUsage(id: companionUsageID, active: true, kind: isPreview ? "preview" : "screensaver")
     }
 
     private func playNext() {
-        guard !isStopping, let store else {
+        guard !isStopping, !isDisplayFollower || applyingDisplaySnapshot, let store else {
             return
         }
+        if !applyingDisplaySnapshot { publishDisplaySnapshot(.advance) }
         // AppKit commits the outgoing removal and incoming installation as a
         // single frame. AVPlayer playback remains time-driven; only implicit
         // layer property animations are disabled for this swap.
@@ -781,7 +1217,7 @@ final class SnoopySaverView: ScreenSaverView {
         }
         if !started {
             NSLog("SnoopyTVScreenSaver: unable to start requested %@; will retry same media class", String(describing: kind))
-            scheduleNext(after: 0.5)
+            if !requestDisplayRestart() { scheduleNext(after: 0.5) }
         } else {
             let visibleSurfaceCount = subviews.filter { !$0.isHidden && $0.alphaValue > 0 }.count
                 + (layer?.sublayers?.filter { !$0.isHidden && $0.opacity > 0 }.count ?? 0)
@@ -822,12 +1258,12 @@ final class SnoopySaverView: ScreenSaverView {
         guard sessionState.currentIdleSceneID != nil,
               let startedAt = idleSceneStartedAt else { return false }
         return idleSceneAnimationCount >= idleSceneTargetAnimationCount
-            || ProcessInfo.processInfo.systemUptime - startedAt >= idleSceneTargetDuration
+            || decisionUptime - startedAt >= idleSceneTargetDuration
     }
 
     private func beginIdleScene(_ id: String) {
         sessionState.currentIdleSceneID = id
-        idleSceneStartedAt = ProcessInfo.processInfo.systemUptime
+        idleSceneStartedAt = decisionUptime
         idleSceneAnimationCount = 0
         idleSceneTargetAnimationCount = ProcessInfo.processInfo.environment["SNOOPY_TEST_IDLE_ROTATION_COUNT"]
             .flatMap(Int.init) ?? .max
@@ -994,7 +1430,7 @@ final class SnoopySaverView: ScreenSaverView {
             [weak self, weak videoLayer] _, _ in
             guard videoLayer?.isReadyForDisplay == true else { return }
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.playerLayer === videoLayer else { return }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 self.activeVideoPlaceholderLayer?.removeFromSuperlayer()
@@ -1016,7 +1452,7 @@ final class SnoopySaverView: ScreenSaverView {
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { [weak self] _ in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.player?.currentItem === item else { return }
                 if self.hasPendingIdleEntryTransition {
                     self.beginPendingIdleEntryTransition()
                 } else {
@@ -1027,27 +1463,36 @@ final class SnoopySaverView: ScreenSaverView {
         playerFailureObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main
         ) { [weak self] notification in
+            guard let self, self.player?.currentItem === item else { return }
             NSLog("SnoopyTVScreenSaver: video failure %@", String(describing: notification.userInfo))
-            self?.finishCurrentPlayback("video failed")
+            if !self.requestDisplayRestart() { self.finishCurrentPlayback("video failed") }
         }
         playerStallObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main
         ) { [weak self] _ in
-            self?.installWatchdog(defaultSeconds: 5)
+            guard let self, self.player?.currentItem === item else { return }
+            self.installWatchdog(defaultSeconds: 5)
         }
         let visualEnd = ProcessInfo.processInfo.environment["SNOOPY_TEST_ACTIVE_END_SECONDS"].flatMap(Double.init)
             ?? media?.effectiveEndSeconds ?? media?.durationSeconds
             ?? AVURLAsset(url: url).duration.seconds
+        idleEntryMovieTime = nil
         if visualEnd.isFinite, visualEnd > 0.5 {
             let entryOverlap = pendingIdleEntryTransitionDuration(from: store)
             let triggerTime = entryOverlap.map { max(0.25, visualEnd - $0) } ?? visualEnd
-            let boundary = CMTime(seconds: triggerTime, preferredTimescale: 600)
-            playerBoundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: boundary)], queue: .main) { [weak self] in
+            var boundaryTimes = [triggerTime]
+            if entryOverlap != nil {
+                idleEntryMovieTime = triggerTime
+                let prepareTime = max(0.25, triggerTime - Self.idleEntryPreparationLead)
+                if prepareTime < triggerTime { boundaryTimes.insert(prepareTime, at: 0) }
+            }
+            let boundaries = boundaryTimes.map { NSValue(time: CMTime(seconds: $0, preferredTimescale: 600)) }
+            playerBoundaryObserver = player.addBoundaryTimeObserver(forTimes: boundaries, queue: .main) { [weak self, weak player] in
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, self.player?.currentItem === item else { return }
                     if self.hasPendingIdleEntryTransition {
                         self.beginPendingIdleEntryTransition()
-                    } else {
+                    } else if (player?.currentTime().seconds ?? triggerTime) >= triggerTime - 0.05 {
                         self.finishCurrentPlayback("visual content ended")
                     }
                 }
@@ -1074,6 +1519,11 @@ final class SnoopySaverView: ScreenSaverView {
         return true
     }
 
+    private var movingIdleEntryLead: TimeInterval? {
+        guard let player, player.rate > 0, let entryTime = idleEntryMovieTime else { return nil }
+        return entryTime - player.currentTime().seconds
+    }
+
     private func pendingIdleEntryTransitionDuration(from store: AssetStore) -> TimeInterval? {
         guard let first = pendingSceneStages.first,
               case .transition(.hide, let selection) = first else { return nil }
@@ -1093,6 +1543,7 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func beginPendingIdleEntryTransition() {
+        guard !isDisplayFollower || applyingDisplaySnapshot else { return }
         guard isPlaying, let store, let first = pendingSceneStages.first,
               case .transition(.hide, let selection) = first else { return }
         if idleExitTransitionInProgress {
@@ -1101,6 +1552,7 @@ final class SnoopySaverView: ScreenSaverView {
                   selection.pairID)
             return
         }
+        if !applyingDisplaySnapshot { publishDisplaySnapshot(.idleEntry) }
         pendingSceneStages.removeFirst()
         if let observer = playerEndObserver { NotificationCenter.default.removeObserver(observer) }
         playerEndObserver = nil
@@ -1111,11 +1563,23 @@ final class SnoopySaverView: ScreenSaverView {
         watchdogWorkItem?.cancel()
         watchdogWorkItem = nil
         holdingActiveFrameForIdleEntry = true
-        // Freeze on the first frame of the authored overlap window. The
-        // ActiveScene resumes on the same host clock as mask/outline/ST, so a
-        // slow preroll can never run the movie into its invalid tail.
-        player?.pause()
+        idleEntryStartScheduled = false
         let movingTime = player?.currentTime().seconds ?? 0
+        // Prepare mask/outline/ST ahead of the authored overlap window while
+        // the ActiveScene keeps moving; they start on its clock. Only a
+        // preroll slower than the lead freezes on the first overlap frame, so
+        // the movie can never run into its invalid tail.
+        if let player, let entryTime = idleEntryMovieTime, player.rate > 0, movingTime < entryTime - 0.1 {
+            let boundary = NSValue(time: CMTime(seconds: entryTime, preferredTimescale: 600))
+            playerBoundaryObserver = player.addBoundaryTimeObserver(forTimes: [boundary], queue: .main) { [weak self, weak player] in
+                DispatchQueue.main.async {
+                    guard let self, let player, self.player === player, !self.idleEntryStartScheduled else { return }
+                    player.pause()
+                }
+            }
+        } else {
+            player?.pause()
+        }
         NSLog("SnoopyTVScreenSaver: begin moving idle entry pair=%@ activeTime=%.3f rate=%.2f",
               selection.pairID, movingTime, player?.rate ?? 0)
         if !playSceneTransitionStage(.hide, selection: selection, from: store, context: currentContext()) {
@@ -1138,7 +1602,7 @@ final class SnoopySaverView: ScreenSaverView {
             layer?.addSublayer(activeLayer)
         }
         cleanTransitionOverlay()
-        retirePreviousCompositeSurface()
+        retireOutgoingIdleSurfaceForTransition()
         CATransaction.commit()
         currentAssetID = id
         isPlaying = true
@@ -1152,7 +1616,10 @@ final class SnoopySaverView: ScreenSaverView {
         }
         NSLog("SnoopyTVScreenSaver: idle exit completed over moving video %@ time=%.3f rate=%.2f",
               id, current, player?.rate ?? 0)
-        if idleEntryRequestedWhileExiting {
+        if let (snapshot, revision) = deferredDisplaySnapshot {
+            deferredDisplaySnapshot = nil
+            applyDisplaySnapshot(snapshot, revision: revision)
+        } else if idleEntryRequestedWhileExiting {
             idleEntryRequestedWhileExiting = false
             DispatchQueue.main.async { [weak self] in self?.beginPendingIdleEntryTransition() }
         }
@@ -1424,6 +1891,12 @@ final class SnoopySaverView: ScreenSaverView {
         if stage == .reveal {
             lastRevealTransitionPoseID = selectedPose?.id
         }
+        // Some dream wipes have no replacement character animation. Their
+        // existing RPH and IdleScene must remain visible beneath the mask
+        // until the moving ActiveScene has covered them completely.
+        let preservesOutgoingIdle = stage == .reveal && selectedPose == nil
+            && hasMountedNormalIdleSurface
+        sceneLayer.isHidden = preservesOutgoingIdle
         var poseLayer: AVPlayerLayer?
         var poseFirstFrameLayer: CALayer?
         var poseItem: AVPlayerItem?
@@ -1448,7 +1921,7 @@ final class SnoopySaverView: ScreenSaverView {
             // opaque house/tent layer cover Snoopy for the whole transition.
         }
 
-        if let backgroundImage,
+        if !preservesOutgoingIdle, let backgroundImage,
            let image = decodedCGImage(at: backgroundImage, maxPixelSize: maximumPixelSize(for: backgroundSprite)) {
             let backgroundLayer = CALayer()
             backgroundLayer.frame = compositeFrame(for: backgroundSprite)
@@ -1456,7 +1929,7 @@ final class SnoopySaverView: ScreenSaverView {
             backgroundLayer.contentsGravity = .resize
             sceneLayer.addSublayer(backgroundLayer)
             transitionLayers.append(backgroundLayer)
-        } else if let backgroundVideo, let backgroundSprite {
+        } else if !preservesOutgoingIdle, let backgroundVideo, let backgroundSprite {
             let idlePlayer = AVPlayer(url: backgroundVideo)
             let idleLayer = AVPlayerLayer(player: idlePlayer)
             idleLayer.frame = compositeFrame(for: backgroundSprite)
@@ -1540,6 +2013,9 @@ final class SnoopySaverView: ScreenSaverView {
             guard let self, !didStart, !didScheduleRetry,
                   self.transitionPlaybackGeneration == generation else { return }
             didScheduleRetry = true
+            // Retrying selection independently can choose a different pose.
+            // Recover every screen together when one renderer cannot prepare.
+            if self.requestDisplayRestart() { return }
             NSLog("SnoopyTVScreenSaver: retaining outgoing surface and retrying %@ transition (%@)",
                   stage.rawValue, reason)
             CATransaction.begin()
@@ -1551,11 +2027,18 @@ final class SnoopySaverView: ScreenSaverView {
             self.idleExitTransitionInProgress = false
             self.currentAssetID = self.activeVideoAssetID
             self.isPlaying = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                guard let self, self.isPlaying, !self.isStopping else { return }
+            self.transitionPreparationRetryCount += 1
+            let retryGeneration = self.transitionPlaybackGeneration
+            let delay = min(4.0, 0.25 * pow(2.0, Double(min(4, self.transitionPreparationRetryCount - 1))))
+            let retry = DispatchWorkItem { [weak self] in
+                guard let self, self.isPlaying, !self.isStopping,
+                      self.transitionPlaybackGeneration == retryGeneration else { return }
+                self.transitionRetryWorkItem = nil
                 _ = self.playSceneTransitionStage(stage, selection: selection,
                                                   from: store, context: context)
             }
+            self.transitionRetryWorkItem = retry
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: retry)
         }
         let startSynchronizedPlayback: () -> Void = { [weak self] in
             guard let self, !didStart, self.isPlaying,
@@ -1568,14 +2051,16 @@ final class SnoopySaverView: ScreenSaverView {
                 return
             }
             didStart = true
+            self.transitionPreparationRetryCount = 0
             self.transitionDrawablePoll = nil
+            self.transitionDrawableObservations.removeAll()
             self.transitionPrerollTimeout?.cancel()
             self.transitionPrerollTimeout = nil
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             hostLayer.opacity = 1
             firstFrameLayers.forEach { $0.removeFromSuperlayer() }
-            if self.hasMountedNormalIdleSurface {
+            if !preservesOutgoingIdle && self.hasMountedNormalIdleSurface {
                 // The transition tree is now the sole maskHost-equivalent
                 // owner. Remove any normal or retiring Idle tree in this same
                 // display transaction. This also makes Reveal resilient to a
@@ -1594,9 +2079,11 @@ final class SnoopySaverView: ScreenSaverView {
             activeSurfaceLayer.mask = maskLayer
             CATransaction.commit()
             self.revealStartupFadeIfNeeded()
+            let movingLead = stage == .hide ? self.movingIdleEntryLead : nil
+            if stage == .hide { self.idleEntryStartScheduled = true }
             let hostTime = CMClockGetTime(CMClockGetHostTimeClock())
-                + CMTime(seconds: 0.06, preferredTimescale: 600)
-            if let activePlayer = self.player {
+                + CMTime(seconds: max(0.06, movingLead ?? 0), preferredTimescale: 600)
+            if movingLead == nil, let activePlayer = self.player {
                 activePlayer.automaticallyWaitsToMinimizeStalling = false
                 activePlayer.setRate(1, time: activePlayer.currentTime(), atHostTime: hostTime)
             }
@@ -1656,9 +2143,18 @@ final class SnoopySaverView: ScreenSaverView {
                     }
                     if synchronizedVideoLayers.allSatisfy(\.isReadyForDisplay) {
                         self.transitionDrawablePoll = nil
-                        startSynchronizedPlayback()
-                    } else {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 120.0) { [weak self] in
+                        if stage == .hide, let lead = self.movingIdleEntryLead, lead > 0.08 {
+                            self.idleEntryStartScheduled = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + lead - 0.06,
+                                                          execute: startSynchronizedPlayback)
+                        } else {
+                            startSynchronizedPlayback()
+                        }
+                    }
+                }
+                self.transitionDrawableObservations = synchronizedVideoLayers.map { layer in
+                    layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] _, _ in
+                        DispatchQueue.main.async {
                             guard let self, self.transitionPlaybackGeneration == generation else { return }
                             self.transitionDrawablePoll?()
                         }
@@ -1824,7 +2320,7 @@ final class SnoopySaverView: ScreenSaverView {
         visitor: VisitorPlaybackPlan? = nil,
         characterAnimationKind: CharacterAnimationKind? = nil
     ) -> Bool {
-        guard !plan.urls.isEmpty else { return false }
+        guard !plan.urls.isEmpty, let seamlessItem = seamlessVideoItem(for: plan.urls) else { return false }
         let estimatedSeconds = estimatedDuration(of: plan.urls)
         let visitorSeconds = visitor.map { estimatedDuration(of: $0.media.urls) } ?? 0
         var visitorInstalled = false
@@ -1846,7 +2342,6 @@ final class SnoopySaverView: ScreenSaverView {
         addSubview(host)
         compositeVideoHostView = host
 
-        guard let seamlessItem = seamlessVideoItem(for: plan.urls) else { return false }
         // A multi-item AVQueuePlayer briefly exposes the transparent backdrop
         // while VideoToolbox switches decoders between Intro/Loop/Outro or an
         // action and its returning BasePose. A single composition item lets
@@ -1911,6 +2406,7 @@ final class SnoopySaverView: ScreenSaverView {
             self.compositePrerollTimeout = nil
             self.compositeDrawablePoll = nil
             self.compositeVideoReadyObservation = nil
+            self.compositeBackdropReadyObservation = nil
             self.compositeItemStatusObservation = nil
             if let observer = self.playerEndObserver { NotificationCenter.default.removeObserver(observer) }
             if let observer = self.playerFailureObserver { NotificationCenter.default.removeObserver(observer) }
@@ -1931,7 +2427,7 @@ final class SnoopySaverView: ScreenSaverView {
             self.compositePlaybackGeneration &+= 1
             NSLog("SnoopyTVScreenSaver: discarded unready composite %@ (%@); retaining outgoing surface",
                   assetID, reason)
-            self.scheduleNext(after: 0.1)
+            if !self.requestDisplayRestart() { self.scheduleNext(after: 0.1) }
         }
 
         compositeDrawablePoll = { [weak self, weak queue, weak videoLayer, weak host] in
@@ -1953,10 +2449,6 @@ final class SnoopySaverView: ScreenSaverView {
             guard didFinishPreroll, videoLayer.isReadyForDisplay else { return }
             if let backgroundLayer = self.backgroundVideoLayer,
                !backgroundLayer.isReadyForDisplay {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 120.0) { [weak self] in
-                    guard let self, self.compositePlaybackGeneration == generation else { return }
-                    self.compositeDrawablePoll?()
-                }
                 return
             }
             didStart = true
@@ -1964,6 +2456,7 @@ final class SnoopySaverView: ScreenSaverView {
             self.compositePrerollTimeout?.cancel()
             self.compositePrerollTimeout = nil
             self.compositeVideoReadyObservation = nil
+            self.compositeBackdropReadyObservation = nil
             self.compositeItemStatusObservation = nil
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -1989,6 +2482,14 @@ final class SnoopySaverView: ScreenSaverView {
             \.isReadyForDisplay, options: [.initial, .new]
         ) { [weak self] _, _ in
             DispatchQueue.main.async { [weak self] in
+                guard let self, self.compositePlaybackGeneration == generation else { return }
+                self.compositeDrawablePoll?()
+            }
+        }
+        compositeBackdropReadyObservation = backgroundVideoLayer?.observe(
+            \.isReadyForDisplay, options: [.initial, .new]
+        ) { [weak self] _, _ in
+            DispatchQueue.main.async {
                 guard let self, self.compositePlaybackGeneration == generation else { return }
                 self.compositeDrawablePoll?()
             }
@@ -2091,14 +2592,13 @@ final class SnoopySaverView: ScreenSaverView {
                     destination.preferredTransform = source.preferredTransform
                     copiedTransform = true
                 }
-                let trimSeconds = derivedMediaStore?.proxy(for: url)?.leadingDecodeTrim ?? 0
-                let sourceStart = CMTime(seconds: trimSeconds, preferredTimescale: 600)
-                let sourceDuration = CMTimeSubtract(duration, sourceStart)
-                guard sourceDuration.isValid, CMTimeCompare(sourceDuration, .zero) > 0 else { return nil }
+                // Proxies contain exactly the authored frames, starting at
+                // t=0. Decoder readiness is handled by preroll above; trimming
+                // a frame here deletes it on every Intro/Loop/Outro occurrence.
                 try destination.insertTimeRange(
-                    CMTimeRange(start: sourceStart, duration: sourceDuration), of: source, at: cursor
+                    CMTimeRange(start: .zero, duration: duration), of: source, at: cursor
                 )
-                cursor = CMTimeAdd(cursor, sourceDuration)
+                cursor = CMTimeAdd(cursor, duration)
             }
         } catch {
             NSLog("SnoopyTVScreenSaver: unable to assemble seamless composite item %@",
@@ -2354,7 +2854,7 @@ final class SnoopySaverView: ScreenSaverView {
                                         palette: palette, store: store, visitor: nil)
         }
         let elapsedInIdleScene = idleSceneStartedAt.map {
-            ProcessInfo.processInfo.systemUptime - $0
+            decisionUptime - $0
         } ?? 0
         let forcedVisitor = ProcessInfo.processInfo.environment["SNOOPY_FORCE_VISITOR_ID"] != nil
         let visitorIsDue = nextVisitorScheduleIndex < visitorScheduleTimes.count
@@ -2739,9 +3239,7 @@ final class SnoopySaverView: ScreenSaverView {
             visitorInstalled = installVisitor(visitor, finishesPlayback: visitorSeconds > estimatedSeconds)
         }
         self.foregroundSprite = foregroundSprite
-        let sequenceView = NSImageView(frame: compositeFrame(for: foregroundSprite))
-        sequenceView.wantsLayer = true
-        sequenceView.layer?.contentsGravity = .resize
+        let sequenceView = SnoopyFrameSequenceView(frame: compositeFrame(for: foregroundSprite))
         let isReplacingRetainedSurface = hasRetiringPlaybackSurface
         sequenceView.layer?.opacity = isReplacingRetainedSurface ? 0.001 : 1
         addSubview(sequenceView)
@@ -2771,7 +3269,7 @@ final class SnoopySaverView: ScreenSaverView {
         for url in Array(frameURLs.prefix(2)) {
             cacheDecodedImage(at: url, maxPixelSize: maxPixelSize)
         }
-        guard let firstFrame = cachedImage(for: frameURLs[0])
+        guard let firstFrame = cachedImage(for: frameURLs[0], maxPixelSize: maxPixelSize)
             ?? decodedCGImage(at: frameURLs[0], maxPixelSize: maxPixelSize) else {
             sequenceView.removeFromSuperview()
             frameView = nil
@@ -2782,8 +3280,8 @@ final class SnoopySaverView: ScreenSaverView {
                   assetID)
             return false
         }
-        sequenceView.layer?.contents = firstFrame
-        preloadFrames(frameURLs, from: 1, count: 8, generation: generation, maxPixelSize: maxPixelSize)
+        sequenceView.imageLayer.contents = firstFrame
+        preloadFrames(frameURLs, from: 1, count: framePrefetchCount, generation: generation, maxPixelSize: maxPixelSize)
         frameDrawablePoll = { [weak self, weak sequenceView] in
             guard let self else { return }
             guard let sequenceView, self.isPlaying,
@@ -2793,13 +3291,12 @@ final class SnoopySaverView: ScreenSaverView {
             }
             if let backgroundLayer = self.backgroundVideoLayer,
                !backgroundLayer.isReadyForDisplay {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 120.0) { [weak self] in
-                    guard let self, self.frameGeneration == generation else { return }
-                    self.frameDrawablePoll?()
-                }
                 return
             }
             self.frameDrawablePoll = nil
+            self.frameBackdropReadyObservation = nil
+            self.framePrerollTimeout?.cancel()
+            self.framePrerollTimeout = nil
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             sequenceView.layer?.opacity = 1
@@ -2824,6 +3321,36 @@ final class SnoopySaverView: ScreenSaverView {
             }
             self.installWatchdog(defaultSeconds: max(15, estimatedSeconds, visitorSeconds) + 3)
         }
+        frameBackdropReadyObservation = backgroundVideoLayer?.observe(
+            \.isReadyForDisplay, options: [.initial, .new]
+        ) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                guard let self, self.frameGeneration == generation else { return }
+                self.frameDrawablePoll?()
+            }
+        }
+        let timeout = DispatchWorkItem { [weak self, weak sequenceView] in
+            guard let self, let sequenceView, self.frameGeneration == generation,
+                  self.frameDrawablePoll != nil else { return }
+            self.framePrerollTimeout = nil
+            guard self.frameView === sequenceView else { return }
+            if self.requestDisplayRestart() { return }
+            // Keep the decoded backdrop still (or authored palette if the
+            // media cannot decode at all) and let the character continue.
+            // This prevents an unavailable background from freezing a session.
+            self.backgroundVideoReadyObservation = nil
+            self.backgroundVideoLooper = nil
+            self.teardownPlayerLayer(self.backgroundVideoLayer)
+            self.teardownPlayer(self.backgroundVideoPlayer)
+            self.backgroundVideoLayer = nil
+            self.backgroundVideoPlayer = nil
+            // The host owns any static image until the scene is retired.
+            self.backgroundVideoPlaceholderLayer = nil
+            self.frameDrawablePoll?()
+            NSLog("SnoopyTVScreenSaver: HEIC background preparation timed out")
+        }
+        framePrerollTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: timeout)
         DispatchQueue.main.async { [weak self] in
             guard let self, self.frameGeneration == generation else { return }
             self.frameDrawablePoll?()
@@ -2843,16 +3370,27 @@ final class SnoopySaverView: ScreenSaverView {
         var link: CVDisplayLink?
         guard CVDisplayLinkCreateWithActiveCGDisplays(&link) == kCVReturnSuccess,
               let link else { return false }
+        frameTickGate.start()
         let context = Unmanaged.passUnretained(self).toOpaque()
         CVDisplayLinkSetOutputCallback(link, { _, _, outputTime, _, _, context in
             guard let context else { return kCVReturnError }
             let view = Unmanaged<SnoopySaverView>.fromOpaque(context).takeUnretainedValue()
             let hostTime = outputTime.pointee.hostTime
-            DispatchQueue.main.async { [weak view] in view?.advanceFrameSequence(hostTime: hostTime) }
+            guard let token = view.frameTickGate.takeTick(
+                at: Double(hostTime) / CVGetHostClockFrequency()
+            ) else { return kCVReturnSuccess }
+            DispatchQueue.main.async { [weak view] in
+                guard let view else { return }
+                defer { view.frameTickGate.complete(token) }
+                guard view.frameTickGate.isCurrent(token) else { return }
+                view.advanceFrameSequence(hostTime: hostTime)
+            }
             return kCVReturnSuccess
         }, context)
         frameDisplayLink = link
-        return CVDisplayLinkStart(link) == kCVReturnSuccess
+        if CVDisplayLinkStart(link) == kCVReturnSuccess { return true }
+        stopFrameDisplayLink()
+        return false
     }
 
     private func advanceFrameSequence(hostTime: UInt64) {
@@ -2862,10 +3400,7 @@ final class SnoopySaverView: ScreenSaverView {
             frameSequenceLastHostTime = hostTime
             NSLog("SnoopyTVScreenSaver: HEIC display link started frames=%ld hostTime=%llu",
                   frameSequenceURLs.count, hostTime)
-            return
         }
-        let frameInterval = UInt64(CVGetHostClockFrequency() / 24.0)
-        guard hostTime >= frameSequenceLastHostTime + frameInterval else { return }
         let nextIndex = frameSequenceIndex + 1
         guard nextIndex < frameSequenceURLs.count else {
             let misses = frameSequenceDecodeMisses
@@ -2877,7 +3412,7 @@ final class SnoopySaverView: ScreenSaverView {
             return
         }
         let nextURL = frameSequenceURLs[nextIndex]
-        guard let image = cachedImage(for: nextURL) else {
+        guard let image = cachedImage(for: nextURL, maxPixelSize: frameSequenceMaxPixelSize) else {
             frameSequenceDecodeMisses += 1
             requestDecodedImage(at: nextURL, generation: frameSequenceGeneration,
                                 maxPixelSize: frameSequenceMaxPixelSize)
@@ -2885,16 +3420,13 @@ final class SnoopySaverView: ScreenSaverView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        frameView?.layer?.contents = image
+        frameView?.imageLayer.contents = image
         CATransaction.commit()
         frameSequenceIndex = nextIndex
         if nextIndex == 1 {
             NSLog("SnoopyTVScreenSaver: HEIC sequence advancing at display refresh")
         }
-        // Reset to the actual presentation time rather than catching up by
-        // skipping authored frames after a decode stall.
-        frameSequenceLastHostTime = hostTime
-        preloadFrames(frameSequenceURLs, from: nextIndex + 1, count: 8,
+        preloadFrames(frameSequenceURLs, from: nextIndex + 1, count: framePrefetchCount,
                       generation: frameSequenceGeneration, maxPixelSize: frameSequenceMaxPixelSize)
     }
 
@@ -2923,47 +3455,45 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func videoPlaceholderImage(at url: URL) -> CGImage? {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.08, preferredTimescale: 600)
-        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.08, preferredTimescale: 600)
-        return try? generator.copyCGImage(
-            at: CMTime(seconds: 0.04, preferredTimescale: 600), actualTime: nil
-        )
+        autoreleasepool {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            let maximum = CGFloat(isPreview ? 640 : 1440)
+            generator.maximumSize = CGSize(width: maximum, height: maximum)
+            generator.requestedTimeToleranceBefore = CMTime(seconds: 0.08, preferredTimescale: 600)
+            generator.requestedTimeToleranceAfter = CMTime(seconds: 0.08, preferredTimescale: 600)
+            return try? generator.copyCGImage(
+                at: CMTime(seconds: 0.04, preferredTimescale: 600), actualTime: nil
+            )
+        }
     }
 
-    private func cachedImage(for url: URL) -> CGImage? {
-        decodedFrameCache.object(forKey: url.path as NSString)
+    private func cachedImage(for url: URL, maxPixelSize: Int) -> CGImage? {
+        decodedFrameCache.value(for: DecodedFrameKey(path: url.path, maximumPixelSize: maxPixelSize))
     }
 
     private func cacheDecodedImage(at url: URL, maxPixelSize: Int) {
-        guard cachedImage(for: url) == nil,
-              let image = decodedCGImage(at: url, maxPixelSize: maxPixelSize) else { return }
-        let cost = image.bytesPerRow * image.height
-        decodedFrameCache.setObject(image, forKey: url.path as NSString, cost: cost)
+        let key = DecodedFrameKey(path: url.path, maximumPixelSize: maxPixelSize)
+        guard let ticket = decodedFrameCache.request(key) else { return }
+        let image = decodedCGImage(at: url, maxPixelSize: maxPixelSize)
+        decodedFrameCache.finish(ticket, value: image, cost: image.map { $0.bytesPerRow * $0.height } ?? 0)
     }
 
     private func requestDecodedImage(at url: URL, generation: UInt64, maxPixelSize: Int) {
-        let key = url.path
-        guard cachedImage(for: url) == nil else { return }
-        frameDecodeLock.lock()
-        let inserted = pendingFrameKeys.insert(key).inserted
-        frameDecodeLock.unlock()
-        guard inserted else { return }
-        frameDecodeQueue.addOperation { [weak self] in
-            guard let self else { return }
-            defer {
-                self.frameDecodeLock.lock()
-                self.pendingFrameKeys.remove(key)
-                self.frameDecodeLock.unlock()
-            }
-            guard self.frameGeneration == generation else { return }
+        guard frameGeneration == generation else { return }
+        let cache = decodedFrameCache
+        let key = DecodedFrameKey(path: url.path, maximumPixelSize: maxPixelSize)
+        guard let ticket = cache.request(key) else { return }
+        frameDecodeQueue.addOperation {
+            guard cache.isCurrent(ticket) else { return }
             autoreleasepool {
                 if let milliseconds = ProcessInfo.processInfo.environment["SNOOPY_TEST_HEIC_DECODE_DELAY_MS"]
                     .flatMap(Double.init), milliseconds > 0 {
                     Thread.sleep(forTimeInterval: milliseconds / 1_000.0)
                 }
-                self.cacheDecodedImage(at: url, maxPixelSize: maxPixelSize)
+                guard cache.isCurrent(ticket) else { return }
+                let image = Self.decodeFrame(at: url, maxPixelSize: maxPixelSize)
+                cache.finish(ticket, value: image, cost: image.map { $0.bytesPerRow * $0.height } ?? 0)
             }
         }
     }
@@ -2978,6 +3508,10 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func decodedCGImage(at url: URL, maxPixelSize: Int) -> CGImage? {
+        Self.decodeFrame(at: url, maxPixelSize: maxPixelSize)
+    }
+
+    private static func decodeFrame(at url: URL, maxPixelSize: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -3049,8 +3583,8 @@ final class SnoopySaverView: ScreenSaverView {
         return Int(String(digits)) ?? 0
     }
 
-    private func currentTimeOfDay() -> String {
-        switch Calendar.current.component(.hour, from: Date()) {
+    private func currentTimeOfDay(at date: Date) -> String {
+        switch Calendar.current.component(.hour, from: date) {
         case 6..<12: return "morning"
         case 12..<18: return "afternoon"
         case 18..<23: return "evening"
@@ -3065,12 +3599,14 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func saveSelectionMemory() {
+        guard !isDisplayFollower else { return }
         guard let data = try? JSONEncoder().encode(memory) else { return }
         SnoopyPreferences.defaults.set(data, forKey: SnoopyPreferences.selectionMemoryKey)
     }
 
     override func layout() {
         super.layout()
+        missingAssetsView?.frame = bounds
         playerLayer?.frame = activeVideoViewportFrame()
         activeVideoPlaceholderLayer?.frame = activeVideoViewportFrame()
         backgroundColorView?.frame = bounds

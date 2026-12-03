@@ -557,6 +557,49 @@ final class SelectionTests: XCTestCase {
         XCTAssertEqual(transition?.parameterFamilyID, "hide|reveal")
     }
 
+    func testLateNightKeepsOnlyActiveScenesAWipeCanReach() {
+        func timeOfDay(_ value: String) -> JSONValue {
+            .object(["timeOfDay": .object(["timeOfDay": .string(value)])])
+        }
+        let daytimePair = AssetRecord(
+            id: "daytimePair", metadataType: "sceneTransitionPair",
+            relevancyData: .object(["info": .array(["morning", "afternoon", "evening"].map(timeOfDay))]),
+            transitionPair: TransitionPairRecord(hideParametersID: "hide", revealParametersID: "reveal")
+        )
+        let anytimePair = AssetRecord(
+            id: "anytimePair", metadataType: "sceneTransitionPair",
+            relevancyData: .object(["info": .array([])]),
+            transitionPair: TransitionPairRecord(hideParametersID: "hide", revealParametersID: "reveal")
+        )
+        func category(_ id: String, pair: String) -> AssetRecord {
+            AssetRecord(id: id, metadataType: "sceneTransitionCategory", transitionCategory: TransitionCategoryRecord(
+                hideCharacterPoseIDs: [], revealCharacterPoseIDs: [],
+                sceneTransitionPairIDs: [pair], preventsIdleSceneChange: false
+            ))
+        }
+        let daytimeOnly = AssetRecord(id: "daytimeOnly", metadataType: "activeScene",
+                                      transitionCategoryIDs: ["daytimeCategory"])
+        let anytime = AssetRecord(id: "anytime", metadataType: "activeScene",
+                                  transitionCategoryIDs: ["anytimeCategory"])
+        let graph = PlaybackGraph(assets: [
+            daytimePair, anytimePair, category("daytimeCategory", pair: "daytimePair"),
+            category("anytimeCategory", pair: "anytimePair"), daytimeOnly, anytime,
+        ])
+        let night = SelectionContext(timeOfDay: "lateNight")
+        let evening = SelectionContext(timeOfDay: "evening")
+
+        XCTAssertEqual(graph.activeScenesWithTransition([daytimeOnly, anytime], context: night).map(\.id),
+                       ["anytime"])
+        XCTAssertEqual(graph.activeScenesWithTransition([daytimeOnly, anytime], context: evening).map(\.id),
+                       ["daytimeOnly", "anytime"])
+        XCTAssertEqual(graph.activeScenesWithTransition([daytimeOnly, anytime], context: evening,
+                                                        isPlayable: { $0.pairID != "anytimePair" }).map(\.id),
+                       ["daytimeOnly"])
+        // With no reachable scene at all, nothing is withheld.
+        XCTAssertEqual(graph.activeScenesWithTransition([daytimeOnly], context: night).map(\.id),
+                       ["daytimeOnly"])
+    }
+
     func testPlaybackGraphBuildsCompleteActionAndIdleBoundarySequences() {
         let bp1 = AssetRecord(id: "101_BP001", metadataType: "characterBasePose")
         let bp2 = AssetRecord(id: "101_BP002", metadataType: "characterBasePose")

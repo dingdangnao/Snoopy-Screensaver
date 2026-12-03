@@ -1437,6 +1437,13 @@ final class SnoopySaverView: ScreenSaverView {
             }
         }
         let hasOutgoingIdle = sessionState.currentIdleSceneID != nil
+        // Only choose a movie that a wipe can reach right now. Otherwise
+        // chooseSceneTransition finds nothing and the IdleScene cuts to it.
+        if let graph = playbackGraph, ProcessInfo.processInfo.environment["SNOOPY_FORCE_ASSET_ID"] == nil {
+            candidates = graph.activeScenesWithTransition(candidates, context: context) {
+                self.sceneTransitionIsPlayable($0, from: store)
+            }
+        }
         // `preventsIdleSceneChange` only means that an already-mounted room
         // must be retained. It does not forbid that transition from creating
         // the first IdleScene. For later 240s rotations, let authored dream /

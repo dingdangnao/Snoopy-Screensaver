@@ -364,6 +364,25 @@ public struct PlaybackGraph: Sendable {
             }
         }
     }
+
+    /// The ActiveScenes that can be entered and left through a wipe now.
+    /// A scene whose wipes are all ruled out (the RealWorld wipes exclude
+    /// late night) would otherwise cut straight to and from the IdleScene.
+    /// When no scene has one, every scene stays a candidate.
+    public func activeScenesWithTransition(
+        _ activeScenes: [AssetRecord], context: SelectionContext,
+        isPlayable: (SceneTransitionSelection) -> Bool = { _ in true }
+    ) -> [AssetRecord] {
+        let scorer = RelevancyScorer()
+        let reachable = activeScenes.filter { active in
+            transitionCandidates(for: active).contains { candidate in
+                guard let pair = assetsByID[candidate.pairID],
+                      scorer.relevanceScore(pair, context: context) != nil else { return false }
+                return isPlayable(candidate)
+            }
+        }
+        return reachable.isEmpty ? activeScenes : reachable
+    }
 }
 
 public struct CharacterPlaybackSequence: Codable, Sendable {

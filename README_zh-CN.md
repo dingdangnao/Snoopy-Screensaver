@@ -26,9 +26,9 @@
 需要 macOS 14 或更高版本（Apple Silicon 或 Intel）。
 
 1. 下载安装包并双击 `.pkg`：
-   * [Google Drive](https://drive.google.com/file/d/1yuLKjAop4Kiot9Y3D1rp2-ZC0UCAFFbB/view?usp=drive_link)
-   * [百度网盘](https://pan.baidu.com/s/1oMbkCpeQKaoLSKkWc5ReUw?pwd=4mkw)，提取码：`4mkw`
-   * [夸克网盘](https://pan.quark.cn/s/24f68c90a2e7?pwd=RG1K)，提取码：`RG1K`
+   * [Google Drive](https://drive.google.com/file/d/1fQ71mFGFd0zQn8ZsFuwxf8RUbOHvIDaK/view?usp=share_link)
+   * [百度网盘](https://pan.baidu.com/s/10Dl-x6IbCMjiF4KaGjAFfg?pwd=zzdh)，提取码：`zzdh`
+   * [夸克网盘](https://pan.quark.cn/s/9e4df0fc428d?pwd=bNty)，提取码：`bNty`
 2. 下载素材包（约 **9 GB**，本仓库不托管任何媒体素材）：
    * [百度网盘](https://pan.baidu.com/s/1X-2haBijT3gbVrWHZVCkgg?pwd=b87q)，提取码：`b87q`
    * [夸克网盘](https://pan.quark.cn/s/ac22a74b7191)，提取码：`TMHf`

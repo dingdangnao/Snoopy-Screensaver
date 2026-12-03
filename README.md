@@ -26,9 +26,9 @@ A macOS adaptation of the Snoopy screen saver from Apple TV, with an optional li
 Requires macOS 14 or later (Apple Silicon or Intel).
 
 1. Download the installer and double-click the `.pkg`:
-   * [Google Drive](https://drive.google.com/file/d/1yuLKjAop4Kiot9Y3D1rp2-ZC0UCAFFbB/view?usp=drive_link)
-   * [Baidu Netdisk](https://pan.baidu.com/s/1oMbkCpeQKaoLSKkWc5ReUw?pwd=4mkw), passcode: `4mkw`
-   * [Quark Cloud Drive](https://pan.quark.cn/s/24f68c90a2e7?pwd=RG1K), passcode: `RG1K`
+   * [Google Drive](https://drive.google.com/file/d/1fQ71mFGFd0zQn8ZsFuwxf8RUbOHvIDaK/view?usp=share_link)
+   * [Baidu Netdisk](https://pan.baidu.com/s/10Dl-x6IbCMjiF4KaGjAFfg?pwd=zzdh), passcode: `zzdh`
+   * [Quark Cloud Drive](https://pan.quark.cn/s/9e4df0fc428d?pwd=bNty), passcode: `bNty`
 2. Download the asset pack (about **9 GB**; this repository hosts no media):
    * [Baidu Netdisk](https://pan.baidu.com/s/1X-2haBijT3gbVrWHZVCkgg?pwd=b87q), passcode: `b87q`
    * [Quark Cloud Drive](https://pan.quark.cn/s/ac22a74b7191), passcode: `TMHf`

@@ -1,7 +1,7 @@
 <p align="center">
   <img
     src="https://cloud.dingdangnao.com/260712/d2ea199a-1322-4921-9015-829fb8c594d2.png"
-    alt="SNOOPY Screensaver Preview"
+    alt="Snoopy Screensaver Preview"
     width="600"
   />
 </p>
@@ -11,7 +11,7 @@
   <strong>简体中文</strong>
 </p>
 
-# SNOOPY Screensaver for macOS
+# Snoopy Screensaver for macOS
 
 将 Apple TV 上的史努比屏幕保护程序适配到 macOS，并支持动态桌面与天气联动。
 
@@ -25,30 +25,28 @@
 
 需要 macOS 14 或更高版本（Apple Silicon 或 Intel）。
 
-1. 下载安装包并双击 `.pkg`：
-   * [Google Drive](https://drive.google.com/file/d/1zl3f0EEWFcJw_gS6e96lo1ba6qe5-6TI/view?usp=sharing)
-   * [百度网盘](https://pan.baidu.com/s/1zWw7ZDcAb75JAsjp5x8G1Q?pwd=utpq)，提取码：`utpq`
-2. 下载素材包（约 **7.2 GB**，本仓库不托管任何媒体素材）：
-   * [Google Drive](https://drive.google.com/file/d/1nMUCcU_zkRBOaJ5IQS8BWdLUJLnOv4Ai/view?usp=sharing)
-   * [夸克网盘](https://pan.quark.cn/s/554975cdd205?pwd=vKiR)，提取码：`vKiR`
-   * [百度网盘](https://pan.baidu.com/s/1sfme9oQ2ruLxBNSkK5SFOg)，提取码：`53cm`
-3. 将素材放入 `~/Library/Application Support/SNOOPY/AssetPack/`，使其中包含 `asset-index.json`（本仓库 `Resources/` 中也有）与 `SnoopyAssets/`。安装完成后会自动打开 SNOOPY 设置，找到素材前会显示“打开目录”按钮。
+1. 安装包（`.pkg`）：2.0 Beta 的下载地址稍后提供。
+2. 下载素材包（约 **9 GB**，本仓库不托管任何媒体素材）：
+   * [百度网盘](https://pan.baidu.com/s/1X-2haBijT3gbVrWHZVCkgg?pwd=b87q)，提取码：`b87q`
+   * Google Drive：正在上传
+   * 夸克网盘：正在上传
+3. 解压后将 `AssetPack` 文件夹放入 `~/Library/Application Support/Snoopy/`，使 `AssetPack/` 中包含 `asset-index.json`（本仓库 `Resources/` 中也有）与 `SnoopyAssets/`。安装完成后会自动打开 Snoopy 设置，找到素材前会显示“打开目录”按钮。
 
-声音来自 tvOS 27.3 新增的两个素材包 `BDL_000_CORE_4K_v22` 与 `BDL_Build_OnDevice_4K_v19`（约 1.1 GB），把它们与原有的 `idlechara_bundle*` 并列放进 `SnoopyAssets/` 即可。本仓库的 `asset-index.json` 同时覆盖新旧两代素材：只装旧素材照常静音播放，新旧都装时同一场景优先使用带声音的新版本，只装两个新素材包也能独立运行。
+素材包已包含原有素材、tvOS 27.3 Beta 3 新增的两个有声素材包（`BDL_000_CORE_4K_v22`、`BDL_Build_OnDevice_4K_v19`）和代理视频。本仓库的 `asset-index.json` 同时覆盖新旧两代素材：只装旧素材包照常静音播放，新旧都装时同一场景优先使用带声音的新版本。
 
-安装包只包含程序，并安装到当前用户。升级保留素材与设置；超过 7 GB 的旧版 `Snoopy.saver` 会自动迁移其内嵌素材。被替换的程序和素材包保留在 `~/Library/Application Support/SNOOPY/Backups/`。
+安装包只包含程序，并安装到当前用户。升级保留素材与设置；超过 7 GB 的旧版 `Snoopy.saver` 会自动迁移其内嵌素材。被替换的程序和素材包保留在 `~/Library/Application Support/Snoopy/Backups/`。
 
 ```text
-~/Library/Screen Savers/SNOOPY.saver
-~/Applications/SNOOPY.app                          # 设置、动态桌面、天气
-~/Library/Application Support/SNOOPY/AssetPack/    # asset-index.json、SnoopyAssets/、DerivedMedia/（可选）
+~/Library/Screen Savers/Snoopy.saver
+~/Applications/Snoopy.app                          # 设置、动态桌面、天气
+~/Library/Application Support/Snoopy/AssetPack/    # asset-index.json、SnoopyAssets/、DerivedMedia/（可选）
 ```
 
 素材链接仅用于兼容性测试和技术研究，不保证可用性及文件完整性。
 
 ## 功能
 
-可从 `SNOOPY.app`、Spotlight、菜单栏图标或屏保选项打开设置。
+可从 `Snoopy.app`、Spotlight、菜单栏图标或屏保选项打开设置。
 
 * **动态桌面**：在设置或菜单栏中开启后，在桌面图标后播放场景；菜单里的“下一个场景”会走完整转场切换到下一个场景。睡眠、屏保运行或桌面被完全遮挡时暂停。
 * **统一显示器**：所有显示器播放同一个场景（默认关闭）。
@@ -65,8 +63,8 @@
 ```sh
 ./scripts/build_and_install.sh                  # 构建并安装到当前用户
 ./scripts/build_and_install.sh --update-assets  # 同时替换已安装的素材包
-./scripts/package_pkg.sh                        # .release-archive/SNOOPY-<版本>-update.pkg
-./scripts/package_release.sh                    # 含 “Install SNOOPY.command” 的 ZIP
+./scripts/package_pkg.sh                        # .release-archive/Snoopy-<版本>-update.pkg
+./scripts/package_release.sh                    # 含 “Install Snoopy.command” 的 ZIP
 ./scripts/release.sh                            # Developer ID 构建，签名并公证的 PKG
 swift test
 ```

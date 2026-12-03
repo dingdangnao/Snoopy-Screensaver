@@ -8,25 +8,16 @@
 
 带声音的 tvOS 27.3 素材包 `BDL_000_CORE_4K_v22`、`BDL_Build_OnDevice_4K_v19` 与旧的 `idlechara_bundle*` 并列放在 `SnoopyAssets` 中；`asset-index.json` 同时覆盖两代素材，缺少其中一代也能播放。
 
-安装后的素材包位于 `~/Library/Application Support/SNOOPY/AssetPack/`，包含 `asset-index.json`、`SnoopyAssets/` 及可选的 `DerivedMedia/`。以后更新主程序不会覆盖素材；使用 `--update-assets` 显式更新。设置中的“打开目录”可打开安装后的素材包。
+安装后的素材包位于 `~/Library/Application Support/Snoopy/AssetPack/`，包含 `asset-index.json`、`SnoopyAssets/` 及可选的 `DerivedMedia/`。以后更新主程序不会覆盖素材；使用 `--update-assets` 显式更新。设置中的“打开目录”可打开安装后的素材包。
 
 ---
 
-Google Drive
+百度网盘
 ```
-https://drive.google.com/file/d/1nMUCcU_zkRBOaJ5IQS8BWdLUJLnOv4Ai/view?usp=sharing
-```
-
-Quark 夸克网盘
-```
-链接：https://pan.quark.cn/s/554975cdd205?pwd=vKiR
-提取码：vKiR
+链接: https://pan.baidu.com/s/1X-2haBijT3gbVrWHZVCkgg?pwd=b87q
+提取码: b87q
 ```
 
-百度云
-```
-链接: https://pan.baidu.com/s/1sfme9oQ2ruLxBNSkK5SFOg
-提取码: 53cm 
-```
+Google Drive：正在上传
 
-
+Quark 夸克网盘：正在上传

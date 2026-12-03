@@ -25,11 +25,14 @@ A macOS adaptation of the Snoopy screen saver from Apple TV, with an optional li
 
 Requires macOS 14 or later (Apple Silicon or Intel).
 
-1. Installer (`.pkg`): the download for 2.0 Beta will be added here.
+1. Download the installer and double-click the `.pkg`:
+   * [Google Drive](https://drive.google.com/file/d/1yuLKjAop4Kiot9Y3D1rp2-ZC0UCAFFbB/view?usp=drive_link)
+   * [Baidu Netdisk](https://pan.baidu.com/s/1oMbkCpeQKaoLSKkWc5ReUw?pwd=4mkw), passcode: `4mkw`
+   * [Quark Cloud Drive](https://pan.quark.cn/s/24f68c90a2e7?pwd=RG1K), passcode: `RG1K`
 2. Download the asset pack (about **9 GB**; this repository hosts no media):
    * [Baidu Netdisk](https://pan.baidu.com/s/1X-2haBijT3gbVrWHZVCkgg?pwd=b87q), passcode: `b87q`
+   * [Quark Cloud Drive](https://pan.quark.cn/s/ac22a74b7191), passcode: `TMHf`
    * Google Drive: uploading
-   * Quark Cloud Drive: uploading
 3. Unzip it and put the `AssetPack` folder in `~/Library/Application Support/Snoopy/`, so that `AssetPack/` contains `asset-index.json` (also in this repository's `Resources/`) and `SnoopyAssets/`. Snoopy settings open after installation and offer an **Open Folder** button until the pack is found.
 
 The asset pack contains the earlier assets, the two bundles with sound added in tvOS 27.3 Beta 3 (`BDL_000_CORE_4K_v22`, `BDL_Build_OnDevice_4K_v19`) and the proxy videos. The `asset-index.json` in this repository covers both generations: the earlier pack alone plays silently as before, and with both installed the newer copy of a scene (the one with sound) is used.

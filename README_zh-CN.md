@@ -25,11 +25,14 @@
 
 需要 macOS 14 或更高版本（Apple Silicon 或 Intel）。
 
-1. 安装包（`.pkg`）：2.0 Beta 的下载地址稍后提供。
+1. 下载安装包并双击 `.pkg`：
+   * [Google Drive](https://drive.google.com/file/d/1yuLKjAop4Kiot9Y3D1rp2-ZC0UCAFFbB/view?usp=drive_link)
+   * [百度网盘](https://pan.baidu.com/s/1oMbkCpeQKaoLSKkWc5ReUw?pwd=4mkw)，提取码：`4mkw`
+   * [夸克网盘](https://pan.quark.cn/s/24f68c90a2e7?pwd=RG1K)，提取码：`RG1K`
 2. 下载素材包（约 **9 GB**，本仓库不托管任何媒体素材）：
    * [百度网盘](https://pan.baidu.com/s/1X-2haBijT3gbVrWHZVCkgg?pwd=b87q)，提取码：`b87q`
+   * [夸克网盘](https://pan.quark.cn/s/ac22a74b7191)，提取码：`TMHf`
    * Google Drive：正在上传
-   * 夸克网盘：正在上传
 3. 解压后将 `AssetPack` 文件夹放入 `~/Library/Application Support/Snoopy/`，使 `AssetPack/` 中包含 `asset-index.json`（本仓库 `Resources/` 中也有）与 `SnoopyAssets/`。安装完成后会自动打开 Snoopy 设置，找到素材前会显示“打开目录”按钮。
 
 素材包已包含原有素材、tvOS 27.3 Beta 3 新增的两个有声素材包（`BDL_000_CORE_4K_v22`、`BDL_Build_OnDevice_4K_v19`）和代理视频。本仓库的 `asset-index.json` 同时覆盖新旧两代素材：只装旧素材包照常静音播放，新旧都装时同一场景优先使用带声音的新版本。

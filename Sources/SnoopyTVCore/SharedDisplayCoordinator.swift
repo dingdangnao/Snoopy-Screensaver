@@ -13,7 +13,7 @@ public final class SharedDisplayCoordinator {
               let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
             return preferred
         }
-        return cache.appendingPathComponent("SNOOPY/DisplayPlayback", isDirectory: true)
+        return cache.appendingPathComponent("Snoopy/DisplayPlayback", isDirectory: true)
     }
 
     public struct Update {

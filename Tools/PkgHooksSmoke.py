@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "01234567-89AB-CDEF-0123-456789ABCDEF"
-RELATIVE = "Library/Application Support/SNOOPY/Installer Payloads/" + TOKEN
+RELATIVE = "Library/Application Support/Snoopy/Installer Payloads/" + TOKEN
 
 
 def write_executable(path, source):
@@ -53,7 +53,7 @@ if [ "$SNOOPY_PKG_TEST_FAIL" = 1 ]; then exit 42; fi
             break
         assert pre.returncode == 0, (name, pre.stderr)
         payload = user / RELATIVE
-        (payload / "SNOOPY.saver").mkdir(parents=True)
+        (payload / "Snoopy.saver").mkdir(parents=True)
         if assets_payload:
             (payload / "AssetPack/DerivedMedia").mkdir(parents=True)
             (payload / "AssetPack/asset-index.json").write_text("{}")
@@ -65,7 +65,7 @@ if [ "$SNOOPY_PKG_TEST_FAIL" = 1 ]; then exit 42; fi
             assert not args_log.exists(), name
             assert '不能包含素材包' in post.stderr.decode(), name
             continue
-        expected = [str(payload / "SNOOPY.saver")]
+        expected = [str(payload / "Snoopy.saver")]
         assert args_log.read_text().splitlines() == expected, name
     print("PASS", name)
 

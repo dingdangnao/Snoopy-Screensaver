@@ -55,7 +55,7 @@
 		B008 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
 		B009 /* ScreenSaver.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ScreenSaver.framework; path = System/Library/Frameworks/ScreenSaver.framework; sourceTree = SDKROOT; };
 		B010 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		B011 /* SNOOPY.saver */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SNOOPY.saver; sourceTree = BUILT_PRODUCTS_DIR; };
+		B011 /* Snoopy.saver */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Snoopy.saver; sourceTree = BUILT_PRODUCTS_DIR; };
 		B020 /* CalendarResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarResolver.swift; sourceTree = "<group>"; };
 		B021 /* SnoopyAssets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SnoopyAssets; sourceTree = "<group>"; };
 		B022 /* asset-index.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "asset-index.json"; sourceTree = "<group>"; };
@@ -165,7 +165,7 @@
 		D005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				B011 /* SNOOPY.saver */,
+				B011 /* Snoopy.saver */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -204,8 +204,8 @@
 			dependencies = (
 			);
 			name = SnoopyTVScreenSaver;
-			productName = SNOOPY;
-			productReference = B011 /* SNOOPY.saver */;
+			productName = Snoopy;
+			productReference = B011 /* Snoopy.saver */;
 			productType = "com.apple.product-type.bundle";
 		};
 /* End PBXNativeTarget section */
@@ -439,11 +439,11 @@
 				CURRENT_PROJECT_VERSION = 200;
 				DEAD_CODE_STRIPPING = YES;
 				INFOPLIST_FILE = ScreenSaver/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = SNOOPY;
+				INFOPLIST_KEY_CFBundleDisplayName = Snoopy;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 2.0.001;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dingdangnao.screensaver.snoopy;
-				PRODUCT_NAME = SNOOPY;
+				PRODUCT_NAME = Snoopy;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_VERSION = 5.0;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -464,13 +464,13 @@
 				"DEVELOPMENT_TEAM[sdk=macosx*]" = HUR49FVWF4;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = ScreenSaver/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = SNOOPY;
+				INFOPLIST_KEY_CFBundleDisplayName = Snoopy;
 				INSTALL_PATH = "/Library/Screen Savers";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 2.0.001;
 				OTHER_CODE_SIGN_FLAGS = "--timestamp";
 				PRODUCT_BUNDLE_IDENTIFIER = com.dingdangnao.screensaver.snoopy;
-				PRODUCT_NAME = SNOOPY;
+				PRODUCT_NAME = Snoopy;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = NO;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";

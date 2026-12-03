@@ -34,7 +34,7 @@ private enum SnoopyLoginItemClient {
                     process.waitUntilExit()
                     let result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
                     guard process.terminationStatus == 0, let status = result?["status"] as? String else {
-                        throw NSError(domain: "SNOOPY", code: Int(process.terminationStatus),
+                        throw NSError(domain: "Snoopy", code: Int(process.terminationStatus),
                                       userInfo: [NSLocalizedDescriptionKey: result?["errorTitle"] as? String ?? L("开机启动设置失败")])
                     }
                     continuation.resume(returning: status)
@@ -97,12 +97,12 @@ final class SnoopySettingsHandoffController: NSObject, NSWindowDelegate {
         panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 112),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
-        panel.title = L("SNOOPY 设置")
+        panel.title = L("Snoopy 设置")
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.delegate = self
         panel.contentView = SnoopyConfigurationBackgroundView(frame: panel.contentView?.bounds ?? .zero)
-        let title = NSTextField(labelWithString: L("SNOOPY 设置"))
+        let title = NSTextField(labelWithString: L("Snoopy 设置"))
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -228,7 +228,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
     private let volumeSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let loginItemButton = NSButton(checkboxWithTitle: L("开机启动"), target: nil, action: nil)
     private let loginSettingsButton = NSButton(title: L("登录项设置…"), target: nil, action: nil)
-    private let quitButton = NSButton(title: L("退出 SNOOPY"), target: nil, action: nil)
+    private let quitButton = NSButton(title: L("退出 Snoopy"), target: nil, action: nil)
     private let statusLabel = NSTextField(labelWithString: "")
     private let locationLabel = NSTextField(labelWithString: "")
     private let saveButton = NSButton(title: L("保存"), target: nil, action: nil)
@@ -360,7 +360,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         return card
     }
     private func buildInterface() {
-        panel.title = L("SNOOPY 设置"); panel.isOpaque = true; panel.backgroundColor = .windowBackgroundColor
+        panel.title = L("Snoopy 设置"); panel.isOpaque = true; panel.backgroundColor = .windowBackgroundColor
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.level = .normal
@@ -453,13 +453,13 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         let image = NSImage(contentsOf: bundledImage ?? sourceImage)
         let artwork = NSImageView(image: image ?? NSImage())
         artwork.imageScaling = .scaleProportionallyUpOrDown
-        artwork.setAccessibilityLabel("SNOOPY")
+        artwork.setAccessibilityLabel("Snoopy")
         artwork.wantsLayer = true
         artwork.layer?.cornerRadius = 12
         artwork.layer?.masksToBounds = true
         artwork.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(artwork)
-        let title = NSTextField(labelWithString: "SNOOPY ScreenSaver")
+        let title = NSTextField(labelWithString: "Snoopy ScreenSaver")
         title.identifier = NSUserInterfaceItemIdentifier("settings.productName")
         title.font = .systemFont(ofSize: 18, weight: .semibold)
         let sourceInfo = sourceImage.deletingLastPathComponent().deletingLastPathComponent()
@@ -682,7 +682,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         loginItemButton.isEnabled = !busy && ["enabled", "notRegistered", "notFound", "requiresApproval"].contains(loginItemStatus ?? "")
         loginSettingsButton.isEnabled = !busy
         quitButton.isEnabled = !busy
-        quitButton.attributedTitle = NSAttributedString(string: L("退出 SNOOPY"), attributes: [
+        quitButton.attributedTitle = NSAttributedString(string: L("退出 Snoopy"), attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
             .foregroundColor: busy ? NSColor.disabledControlTextColor : NSColor.systemRed,
         ])

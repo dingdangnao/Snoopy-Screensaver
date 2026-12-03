@@ -42,8 +42,47 @@ public enum AssetPackSupport {
         return FileManager.default.homeDirectoryForCurrentUser
     }()
 
-    public static let defaultRoot = userHomeURL
-        .appendingPathComponent("Library/Application Support/SNOOPY/AssetPack", isDirectory: true)
+    /// Earlier versions named this folder "SNOOPY". Only a case-sensitive
+    /// volume tells the two apart; there an earlier installation's folder
+    /// stays in use until the installer has renamed it.
+    public static let supportDirectory: URL = {
+        let parent = userHomeURL.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let current = parent.appendingPathComponent("Snoopy", isDirectory: true)
+        let earlier = parent.appendingPathComponent("SNOOPY", isDirectory: true)
+        let manager = FileManager.default
+        return !manager.fileExists(atPath: current.path) && manager.fileExists(atPath: earlier.path) ? earlier : current
+    }()
+
+    public static let defaultRoot = supportDirectory.appendingPathComponent("AssetPack", isDirectory: true)
+
+    /// Gives an earlier installation's "SNOOPY" folder the current spelling.
+    /// Run by the installer before programs are replaced.
+    public static func adoptSupportDirectoryName(in applicationSupport: URL? = nil) {
+        let parent = applicationSupport
+            ?? userHomeURL.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let manager = FileManager.default
+        guard let names = try? manager.contentsOfDirectory(atPath: parent.path), names.contains("SNOOPY") else { return }
+        let earlier = parent.appendingPathComponent("SNOOPY", isDirectory: true)
+        let current = parent.appendingPathComponent("Snoopy", isDirectory: true)
+        guard names.contains("Snoopy") else {
+            // One atomic rename, also where only the case changes; programs
+            // that are still running keep resolving either spelling.
+            _ = rename(earlier.path, current.path)
+            return
+        }
+        // A case-sensitive volume holds both folders. The installer has just
+        // created the new one, so an empty lock file can exist twice.
+        for name in (try? manager.contentsOfDirectory(atPath: earlier.path)) ?? [] {
+            let source = earlier.appendingPathComponent(name)
+            if !manager.fileExists(atPath: current.appendingPathComponent(name).path) {
+                try? manager.moveItem(at: source, to: current.appendingPathComponent(name))
+            } else if let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                      values.isRegularFile == true, values.fileSize == 0 {
+                try? manager.removeItem(at: source)
+            }
+        }
+        _ = rmdir(earlier.path)
+    }
 
     public static var runtimeRoot: URL {
         ProcessInfo.processInfo.environment["SNOOPY_ASSET_PACK_ROOT"]
@@ -152,7 +191,7 @@ public enum AssetPackSupport {
 
     /// Keeps a valid installed pack byte-for-byte unchanged on program updates.
     /// A fresh/explicit pack update is staged and validated before the atomic
-    /// switch; the previous pack is retained in SNOOPY/Backups.
+    /// switch; the previous pack is retained in Snoopy/Backups.
     @discardableResult
     public static func prepareForInstallation(
         bundleResourcesURL: URL?, sourceResourcesURL: URL? = nil,

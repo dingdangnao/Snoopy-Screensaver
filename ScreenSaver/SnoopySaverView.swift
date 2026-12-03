@@ -60,7 +60,7 @@ private final class SnoopyMissingAssetsView: NSView {
         let inset = min(40, min(bounds.width, bounds.height) * 0.1)
         let available = bounds.insetBy(dx: inset, dy: inset)
         let width = max(1, min(1000, available.width))
-        let text = String(format: L("请将 SNOOPY 素材包放置到\n%@ 中。"), destination)
+        let text = String(format: L("请将 Snoopy 素材包放置到\n%@ 中。"), destination)
         let title = String(text.prefix { $0 != "\n" })
         var fontSize = min(24, max(10, min(bounds.width, bounds.height) / 24))
         var measured = NSSize.zero

@@ -1,13 +1,13 @@
-/* SNOOPY — Localizable.strings (en)
+/* Snoopy — Localizable.strings (en)
    Keys are the Simplified Chinese source texts used in the code. */
 
 
-/* ---- Product name. "SNOOPY" is always written in capitals. ---- */
+/* ---- Product name. "Snoopy" is always written in capitals. ---- */
 
 /* Title of the settings window and of the hand-off sheet */
-"SNOOPY 设置" = "SNOOPY Settings";
+"Snoopy 设置" = "Snoopy Settings";
 /* Menu item and red button in the settings footer */
-"退出 SNOOPY" = "Quit SNOOPY";
+"退出 Snoopy" = "Quit Snoopy";
 
 /* ---- Settings window: buttons ---- */
 
@@ -15,7 +15,7 @@
 "取消" = "Cancel";
 /* Hand-off sheet shown by the screen saver host */
 "关闭" = "Close";
-/* Hand-off sheet: opens the settings window of the SNOOPY app */
+/* Hand-off sheet: opens the settings window of the Snoopy app */
 "打开设置" = "Open Settings";
 
 /* ---- Settings window: Display & Sound section ---- */
@@ -91,7 +91,7 @@
 /* ---- Screen saver: missing asset pack ---- */
 
 /* %@ is a folder path. The first line is emphasized; keep the path after the line break */
-"请将 SNOOPY 素材包放置到\n%@ 中。" = "Place the SNOOPY asset pack in\n%@";
+"请将 Snoopy 素材包放置到\n%@ 中。" = "Place the Snoopy asset pack in\n%@";
 
 /* ---- Menu bar menu ---- */
 
@@ -110,9 +110,9 @@
 /* %@ is a weather status line that reports a problem */
 "更新状态：%@" = "Status: %@";
 /* Turns the live wallpaper on */
-"开始 SNOOPY 壁纸" = "Start SNOOPY Wallpaper";
+"开始 Snoopy 壁纸" = "Start Snoopy Wallpaper";
 /* Turns the live wallpaper off */
-"停止 SNOOPY 壁纸" = "Stop SNOOPY Wallpaper";
+"停止 Snoopy 壁纸" = "Stop Snoopy Wallpaper";
 /* Skips to the next scene */
 "下一个场景" = "Next Scene";
 /* Disabled menu item */
@@ -135,7 +135,7 @@
 "设置不可用" = "Couldn’t open Settings";
 "确定" = "OK";
 /* Launch at Login needs the app in the Applications folder */
-"请先安装 SNOOPY" = "Install SNOOPY first";
+"请先安装 Snoopy" = "Install Snoopy first";
 "开机启动选项无效" = "Invalid Launch at Login option";
 
 /* ---- Weather conditions ---- */
@@ -209,7 +209,7 @@
 "API Key 保存后无法读取，请重试" = "Couldn’t read the saved API key. Try again.";
 "无法检查 API Key" = "Couldn’t check the API key";
 /* The companion app that stores the key could not be found */
-"控制程序不可用" = "The SNOOPY app isn’t available";
+"控制程序不可用" = "The Snoopy app isn’t available";
 
 /* ---- Asset pack errors and installer output ---- */
 

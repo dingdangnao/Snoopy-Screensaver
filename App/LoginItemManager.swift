@@ -8,8 +8,8 @@ enum LoginItemManager {
     static var isInstalledApplication: Bool {
         let application = Bundle.main.bundleURL.standardizedFileURL.resolvingSymlinksInPath()
         let candidates = [
-            AssetPackSupport.userHomeURL.appendingPathComponent("Applications/SNOOPY.app"),
-            URL(fileURLWithPath: "/Applications/SNOOPY.app"),
+            AssetPackSupport.userHomeURL.appendingPathComponent("Applications/Snoopy.app"),
+            URL(fileURLWithPath: "/Applications/Snoopy.app"),
         ]
         return candidates.contains { $0.standardizedFileURL.resolvingSymlinksInPath() == application }
     }
@@ -27,8 +27,8 @@ enum LoginItemManager {
 
     static func setEnabled(_ enabled: Bool) throws {
         guard isInstalledApplication else {
-            throw NSError(domain: "SNOOPY.LoginItem", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: L("请先安装 SNOOPY")])
+            throw NSError(domain: "Snoopy.LoginItem", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: L("请先安装 Snoopy")])
         }
         let service = SMAppService.mainApp
         if enabled {

@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 if len(sys.argv) != 2:
-    raise SystemExit("usage: PackageLayoutSmoke.py /path/to/SNOOPY.saver")
+    raise SystemExit("usage: PackageLayoutSmoke.py /path/to/Snoopy.saver")
 product = Path(sys.argv[1]).resolve()
 (ROOT / ".tmp").mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(prefix="package-layout-", dir=ROOT / ".tmp") as temporary:
@@ -37,24 +37,24 @@ with tempfile.TemporaryDirectory(prefix="package-layout-", dir=ROOT / ".tmp") as
             assert archive.testzip() is None
             names = archive.namelist()
             assert not any("Runtime" in name or "do-not-package" in name for name in names)
-            assert ("SNOOPY/AssetPack/SnoopyAssets/frame.heic" in names) == full
-            assert ("SNOOPY/AssetPack/DerivedMedia/proxy.mov" in names) == full
+            assert ("Snoopy/AssetPack/SnoopyAssets/frame.heic" in names) == full
+            assert ("Snoopy/AssetPack/DerivedMedia/proxy.mov" in names) == full
         subprocess.run(["/usr/bin/ditto", "-x", "-k", str(output), str(extracted)], check=True)
-        package = extracted / "SNOOPY"
-        for relative in ("Install SNOOPY.command", "install_saver.sh", "SNOOPY.saver/Contents/Helpers/SnoopyCompanion.app/Contents/MacOS/SnoopyCompanion"):
+        package = extracted / "Snoopy"
+        for relative in ("Install Snoopy.command", "install_saver.sh", "Snoopy.saver/Contents/Helpers/SnoopyCompanion.app/Contents/MacOS/SnoopyCompanion"):
             assert (package / relative).stat().st_mode & stat.S_IXUSR, relative
-        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(package / "SNOOPY.saver")], check=True)
+        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(package / "Snoopy.saver")], check=True)
         for original in product.rglob("*"):
             if original.is_file():
-                assert original.read_bytes() == (package / "SNOOPY.saver" / original.relative_to(product)).read_bytes(), str(original)
+                assert original.read_bytes() == (package / "Snoopy.saver" / original.relative_to(product)).read_bytes(), str(original)
         installer = package / "install_saver.sh"
         assert installer.read_bytes() == (ROOT / "scripts/install_saver.sh").read_bytes()
         installer.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$SNOOPY_PACKAGE_TEST_ARGUMENTS"\n')
         log = work / ("full-args" if full else "program-args")
         env = os.environ.copy()
         env["SNOOPY_PACKAGE_TEST_ARGUMENTS"] = str(log)
-        subprocess.run(["/bin/bash", str(package / "Install SNOOPY.command")], env=env, check=True)
-        expected = [str(package / "SNOOPY.saver")]
+        subprocess.run(["/bin/bash", str(package / "Install Snoopy.command")], env=env, check=True)
+        expected = [str(package / "Snoopy.saver")]
         if full:
             expected += ["--assets-source", str(package / "AssetPack"), "--derived-source", str(package / "AssetPack/DerivedMedia")]
         assert log.read_text().splitlines() == expected

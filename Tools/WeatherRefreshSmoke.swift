@@ -252,7 +252,7 @@ enum WeatherRefreshSmoke {
 
     private static func validateIsolation() throws {
         let environment = ProcessInfo.processInfo.environment
-        let productionCache = AssetPackSupport.userHomeURL.appendingPathComponent("Library/Application Support/SNOOPY/Weather")
+        let productionCache = AssetPackSupport.userHomeURL.appendingPathComponent("Library/Application Support/Snoopy/Weather")
             .standardizedFileURL.resolvingSymlinksInPath()
         guard let suite = environment["SNOOPY_PREFERENCES_SUITE"],
               suite.hasPrefix("com.dingdangnao.snoopy.weather-refresh-smoke."),

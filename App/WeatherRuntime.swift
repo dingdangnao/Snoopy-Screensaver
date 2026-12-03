@@ -50,7 +50,7 @@ enum WeatherCredentialStore {
                 throw SnoopyWeatherError.credentialSave(status: trustStatus)
             }
             var access: SecAccess?
-            let accessStatus = SecAccessCreate("SNOOPY · \(value.title)" as CFString,
+            let accessStatus = SecAccessCreate("Snoopy · \(value.title)" as CFString,
                                               [trustedApplication] as CFArray, &access)
             guard accessStatus == errSecSuccess, let access else {
                 throw SnoopyWeatherError.credentialSave(status: accessStatus)
@@ -59,7 +59,7 @@ enum WeatherCredentialStore {
                                       kSecAttrService as String: serviceName,
                                       kSecAttrAccount as String: newAccount,
                                       kSecValueData as String: data,
-                                      kSecAttrLabel as String: "SNOOPY · \(value.title)",
+                                      kSecAttrLabel as String: "Snoopy · \(value.title)",
                                       kSecAttrAccess as String: access]
             let addition = SecItemAdd(item as CFDictionary, nil)
             guard addition == errSecSuccess else { throw SnoopyWeatherError.credentialSave(status: addition) }

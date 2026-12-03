@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo '用法：install_saver.sh /path/SNOOPY.saver [--assets-source /path/Resources] [--derived-source /path/DerivedMedia] [--update-assets]' >&2
+  echo '用法：install_saver.sh /path/Snoopy.saver [--assets-source /path/Resources] [--derived-source /path/DerivedMedia] [--update-assets]' >&2
   exit 2
 }
 [ "$#" -ge 1 ] || usage
@@ -29,7 +29,7 @@ done
 # Keep a single lock across asset preparation, backup, replacement and launch.
 # lockf -k retains the inode so concurrent callers cannot lock different files
 # after unlink/recreate. The OS releases its lock even if installation crashes.
-SUPPORT="$HOME/Library/Application Support/SNOOPY"
+SUPPORT="$HOME/Library/Application Support/Snoopy"
 INSTALL_LOCK="$SUPPORT/program-install.lock"
 if [ "${SNOOPY_INSTALL_LOCK_PATH:-}" != "$INSTALL_LOCK" ]; then
   mkdir -p "$SUPPORT"
@@ -58,27 +58,31 @@ EXECUTABLE="$COMPANION/Contents/MacOS/SnoopyCompanion"
 
 DEST="$HOME/Library/Screen Savers"
 APP_DEST="$HOME/Applications"
-APP_TARGET="$APP_DEST/SNOOPY.app"
+APP_TARGET="$APP_DEST/Snoopy.app"
 STAMP="$(date +%Y%m%d-%H%M%S)-$$"
 BACKUP="$SUPPORT/Backups/Savers-$STAMP"
-if [ -e "$APP_TARGET" ]; then
-  APP_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_TARGET/Contents/Info.plist" 2>/dev/null || true)"
+# Earlier versions installed SNOOPY.app. A case-insensitive volume resolves it
+# as the target; a case-sensitive one keeps it as a separate entry.
+APP_PREVIOUS="$APP_TARGET"
+if [ ! -e "$APP_TARGET" ] && [ -d "$APP_DEST/SNOOPY.app" ]; then APP_PREVIOUS="$APP_DEST/SNOOPY.app"; fi
+if [ -e "$APP_PREVIOUS" ]; then
+  APP_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PREVIOUS/Contents/Info.plist" 2>/dev/null || true)"
   if [ "$APP_IDENTIFIER" != com.dingdangnao.snoopy.companion ]; then
-    echo '应用程序目录中已存在另一个 SNOOPY.app，未替换。' >&2
+    echo '应用程序目录中已存在另一个 Snoopy.app，未替换。' >&2
     exit 4
   fi
 fi
 mkdir -p "$DEST" "$APP_DEST" "$BACKUP"
-STAGING="$(mktemp -d "$DEST/.SNOOPY-install.XXXXXX")"
-STAGED="$STAGING/SNOOPY.saver"
+STAGING="$(mktemp -d "$DEST/.Snoopy-install.XXXXXX")"
+STAGED="$STAGING/Snoopy.saver"
 APP_STAGING=""
 MOVED_FROM=()
 MOVED_TO=()
 NEW_PATHS=()
 COMMITTED=0
 COMPANION_WAS_RUNNING=0
-OLD_COMPANION="$DEST/SNOOPY.saver/Contents/Helpers/SnoopyCompanion.app"
-if [ -d "$APP_TARGET" ]; then OLD_COMPANION="$APP_TARGET"; fi
+OLD_COMPANION="$DEST/Snoopy.saver/Contents/Helpers/SnoopyCompanion.app"
+if [ -d "$APP_PREVIOUS" ]; then OLD_COMPANION="$APP_PREVIOUS"; fi
 REGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 cleanup() {
   result=$?
@@ -104,8 +108,8 @@ cleanup() {
   exit "$result"
 }
 trap cleanup EXIT
-APP_STAGING="$(mktemp -d "$APP_DEST/.SNOOPY-install.XXXXXX")"
-STAGED_APP="$APP_STAGING/SNOOPY.app"
+APP_STAGING="$(mktemp -d "$APP_DEST/.Snoopy-install.XXXXXX")"
+STAGED_APP="$APP_STAGING/Snoopy.app"
 /usr/bin/ditto "$PRODUCT" "$STAGED"
 /usr/bin/ditto "$COMPANION" "$STAGED_APP"
 # The bundles are copied without modification. Preserve their original signing
@@ -160,23 +164,23 @@ for previous in "$DEST"/*.saver; do
   MOVED_TO+=("$saved")
   mv "$previous" "$saved"
 done
-if [ -d "$APP_TARGET" ]; then
-  "$REGISTER" -u "$APP_TARGET" 2>/dev/null || true
-  MOVED_FROM+=("$APP_TARGET")
-  MOVED_TO+=("$BACKUP/SNOOPY.app")
-  mv "$APP_TARGET" "$BACKUP/SNOOPY.app"
+if [ -d "$APP_PREVIOUS" ]; then
+  "$REGISTER" -u "$APP_PREVIOUS" 2>/dev/null || true
+  MOVED_FROM+=("$APP_PREVIOUS")
+  MOVED_TO+=("$BACKUP/Snoopy.app")
+  mv "$APP_PREVIOUS" "$BACKUP/Snoopy.app"
 fi
 # Another copy of this installer cannot enter here while INSTALL_LOCK is held.
 # Refuse an unexpected target created externally instead of nesting a .saver.
-if [ -e "$DEST/SNOOPY.saver" ] || [ -e "$APP_TARGET" ]; then
+if [ -e "$DEST/Snoopy.saver" ] || [ -e "$APP_TARGET" ]; then
   echo '安装目录已被其他程序占用，已保留原安装备份。' >&2
   exit 4
 fi
-mv "$STAGED" "$DEST/SNOOPY.saver"
-NEW_PATHS+=("$DEST/SNOOPY.saver")
+mv "$STAGED" "$DEST/Snoopy.saver"
+NEW_PATHS+=("$DEST/Snoopy.saver")
 mv "$STAGED_APP" "$APP_TARGET"
 NEW_PATHS+=("$APP_TARGET")
-"$REGISTER" -f "$DEST/SNOOPY.saver" 2>/dev/null || true
+"$REGISTER" -f "$DEST/Snoopy.saver" 2>/dev/null || true
 # Register the canonical app last so Finder and Spotlight resolve the visible
 # application rather than the compatibility helper embedded in the saver.
 "$REGISTER" -f "$APP_TARGET" 2>/dev/null || true
@@ -194,4 +198,4 @@ if [ -n "${TMPDIR:-}" ]; then
   CACHE_ROOT="$(dirname "${TMPDIR%/}")/C/com.apple.wallpaper.extension.legacy/com.apple.wallpaper.legacy.thumbnails"
   rm -f "$CACHE_ROOT/60267a63a5c4ec8b424ed1dd8f6742bd0c348613e92822888e50ca3d001980fb.png"
 fi
-printf '应用程序：%s\n屏幕保护程序：%s\n素材包：%s\n旧版本备份：%s\n' "$APP_TARGET" "$DEST/SNOOPY.saver" "$SUPPORT/AssetPack" "$BACKUP"
+printf '应用程序：%s\n屏幕保护程序：%s\n素材包：%s\n旧版本备份：%s\n' "$APP_TARGET" "$DEST/Snoopy.saver" "$SUPPORT/AssetPack" "$BACKUP"

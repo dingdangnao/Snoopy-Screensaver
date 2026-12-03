@@ -16,11 +16,11 @@ spec.loader.exec_module(writer)
 (ROOT / ".tmp").mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(prefix="zip64-smoke-", dir=ROOT / ".tmp") as temporary:
     work = Path(temporary)
-    package = work / "SNOOPY"
+    package = work / "Snoopy"
     package.mkdir()
     payload = os.urandom(32 * 1024)
     (package / "media.heic").write_bytes(payload)
-    script = package / "Install SNOOPY.command"
+    script = package / "Install Snoopy.command"
     script.write_text("#!/bin/bash\nexit 0\n")
     script.chmod(0o755)
     (package / "link").symlink_to("media.heic")
@@ -35,24 +35,24 @@ with tempfile.TemporaryDirectory(prefix="zip64-smoke-", dir=ROOT / ".tmp") as te
         zipfile.ZIP64_LIMIT = original_limit
     with zipfile.ZipFile(archive_path) as archive:
         assert archive.infolist()[0].header_offset == 0
-        assert archive.read("SNOOPY/media.heic") == payload
-        assert archive.getinfo("SNOOPY/Install SNOOPY.command").external_attr >> 16 & stat.S_IXUSR
-        assert stat.S_ISLNK(archive.getinfo("SNOOPY/link").external_attr >> 16)
+        assert archive.read("Snoopy/media.heic") == payload
+        assert archive.getinfo("Snoopy/Install Snoopy.command").external_attr >> 16 & stat.S_IXUSR
+        assert stat.S_ISLNK(archive.getinfo("Snoopy/link").external_attr >> 16)
         assert archive.testzip() is None
     subprocess.run(["/usr/bin/unzip", "-tqq", str(archive_path)], check=True)
     print("PASS production writer with forced ZIP64 members, modes, symlink and CRC")
 
     sparse_path = work / "sparse-over-4g.zip"
     with zipfile.ZipFile(sparse_path, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
-        archive.writestr("SNOOPY/", b"")
-        archive.writestr("SNOOPY/first", b"before the 4 GiB boundary")
+        archive.writestr("Snoopy/", b"")
+        archive.writestr("Snoopy/first", b"before the 4 GiB boundary")
         # ZIP permits padding between members. A sparse hole tests the exact
         # 64-bit offsets while consuming only a few filesystem blocks.
         archive.start_dir = (1 << 32) + 4096
-        archive.writestr("SNOOPY/last", b"after the 4 GiB boundary")
+        archive.writestr("Snoopy/last", b"after the 4 GiB boundary")
     with zipfile.ZipFile(sparse_path) as archive:
-        assert archive.getinfo("SNOOPY/").header_offset == 0
-        assert archive.getinfo("SNOOPY/last").header_offset == (1 << 32) + 4096
+        assert archive.getinfo("Snoopy/").header_offset == 0
+        assert archive.getinfo("Snoopy/last").header_offset == (1 << 32) + 4096
         assert archive.testzip() is None
     subprocess.run(["/usr/bin/unzip", "-tqq", str(sparse_path)], check=True)
     assert sparse_path.stat().st_size > (1 << 32)

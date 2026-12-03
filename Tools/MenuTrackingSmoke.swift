@@ -43,7 +43,7 @@ final class MenuSmokeConfigurationView: ScreenSaverView {
         let panel = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 320, height: 110),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
-        panel.title = "SNOOPY 菜单回归测试"
+        panel.title = "Snoopy 菜单回归测试"
         panel.contentView?.addSubview(field)
         return panel
     }()
@@ -62,9 +62,9 @@ enum LoginItemManager {
 
 @MainActor
 enum SnoopyCompanionBridge {
-    static let stateNotification = Notification.Name("SNOOPY.MenuSmoke.State")
-    static let notification = Notification.Name("SNOOPY.MenuSmoke.Command")
-    static let settingsPresentedNotification = Notification.Name("SNOOPY.MenuSmoke.Settings")
+    static let stateNotification = Notification.Name("Snoopy.MenuSmoke.State")
+    static let notification = Notification.Name("Snoopy.MenuSmoke.Command")
+    static let settingsPresentedNotification = Notification.Name("Snoopy.MenuSmoke.Settings")
     struct Usage { var kind: String }
     static func activeUsage() -> [Usage] { [] }
     static func takeCommands() -> [String] { [] }
@@ -191,7 +191,7 @@ extension CompanionDelegate {
         updateMenu()
         guard let menu = statusItem?.menu else { throw MenuSmokeFailure(description: "menu not installed") }
         let minimumRows = menu.items.count
-        try require(menu.items.last?.title == "退出 SNOOPY", "initial trailing blank row")
+        try require(menu.items.last?.title == "退出 Snoopy", "initial trailing blank row")
         var cycles = 0, updates = 0, failures: [String] = []
         var largestHeight: CGFloat = 0, smallestHeight = CGFloat.greatestFiniteMagnitude
 
@@ -227,7 +227,7 @@ extension CompanionDelegate {
             menuDidClose(menu)
             run(.default, for: 0.005)
             try require(!menuRefreshPending, "queued update was not consumed")
-            try require(menu.items.last?.title == "退出 SNOOPY", "trailing blank row after close")
+            try require(menu.items.last?.title == "退出 Snoopy", "trailing blank row after close")
             let expectedRows = minimumRows + (wallpaper.errorTitle == nil ? 0 : 1)
                 + (LoginItemManager.status == "requiresApproval" ? 1 : 0)
             try require(menu.items.count == expectedRows, "closed menu row count stale")
@@ -268,7 +268,7 @@ extension CompanionDelegate {
                 run(.default, for: 0.02)
                 try require(updateFired && closeFired, "popup callback did not complete")
                 try require(trackingMenu == nil && !menuRefreshPending, "real popup did not flush updates")
-                try require(menu.items.last?.title == "退出 SNOOPY", "real popup trailing blank row")
+                try require(menu.items.last?.title == "退出 Snoopy", "real popup trailing blank row")
                 popupCycles += 1
             }
         }

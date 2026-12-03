@@ -135,8 +135,8 @@ final class WallpaperController {
         for _ in 0..<3 { enclosingSaver.deleteLastPathComponent() }
         var candidates = [enclosingSaver,
                           FileManager.default.homeDirectoryForCurrentUser
-                            .appendingPathComponent("Library/Screen Savers/SNOOPY.saver"),
-                          URL(fileURLWithPath: "/Library/Screen Savers/SNOOPY.saver")]
+                            .appendingPathComponent("Library/Screen Savers/Snoopy.saver"),
+                          URL(fileURLWithPath: "/Library/Screen Savers/Snoopy.saver")]
         if let override = ProcessInfo.processInfo.environment["SNOOPY_SAVER_BUNDLE"] {
             candidates = [URL(fileURLWithPath: override)]
         }

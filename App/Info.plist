@@ -3,8 +3,8 @@
 <plist version="1.0"><dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleIdentifier</key><string>com.dingdangnao.snoopy.companion</string>
-    <key>CFBundleName</key><string>SNOOPY</string>
-    <key>CFBundleDisplayName</key><string>SNOOPY</string>
+    <key>CFBundleName</key><string>Snoopy</string>
+    <key>CFBundleDisplayName</key><string>Snoopy</string>
     <key>CFBundleExecutable</key><string>SnoopyCompanion</string>
     <key>CFBundleIconFile</key><string>SnoopyIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
@@ -18,5 +18,5 @@
         <key>CFBundleTypeRole</key><string>Viewer</string>
         <key>CFBundleURLSchemes</key><array><string>snoopy-screensaver</string></array>
     </dict></array>
-    <key>NSLocationUsageDescription</key><string>SNOOPY uses your location to get the local weather and match the scenes it plays.</string>
+    <key>NSLocationUsageDescription</key><string>Snoopy uses your location to get the local weather and match the scenes it plays.</string>
 </dict></plist>

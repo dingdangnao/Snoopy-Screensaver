@@ -96,7 +96,7 @@ enum SandboxUnifiedDisplaysSmoke {
               "role": previewState["displaySyncRole"] ?? "missing"])
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "SNOOPY 沙盒屏保 \(index + 1)"
+        window.title = "Snoopy 沙盒屏保 \(index + 1)"
         window.contentView = view
         let screen = NSScreen.screens[min(index, NSScreen.screens.count - 1)].visibleFrame
         window.setFrameTopLeftPoint(NSPoint(x: screen.minX + 30 + (NSScreen.screens.count == 1 ? CGFloat(index) * 580 : 0), y: screen.maxY - 50))

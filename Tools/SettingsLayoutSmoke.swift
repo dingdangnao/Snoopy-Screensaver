@@ -81,7 +81,7 @@ enum SettingsLayoutSmoke {
 
         var checks: [String] = []
         var layouts: [[String: Any]] = []
-        try require(!header.isHiddenOrHasHiddenAncestor, "SNOOPY artwork header is hidden")
+        try require(!header.isHiddenOrHasHiddenAncestor, "Snoopy artwork header is hidden")
         checks.append("original_snoopy_header_is_visible_above_both_settings_states")
         guard let projectButton = descendants(of: header).compactMap({ $0 as? NSButton }).first(where: {
             $0.identifier?.rawValue == "settings.github"
@@ -97,7 +97,7 @@ enum SettingsLayoutSmoke {
         try require(ancestors(of: openDirectory).contains(where: { $0 === assets }), "directory button is outside the missing-assets section")
         checks.append("asset_availability_selects_exactly_the_requested_settings_state")
 
-        let quit = try button(L("退出 SNOOPY")), cancel = try button(L("取消")), save = try button(L("保存"))
+        let quit = try button(L("退出 Snoopy")), cancel = try button(L("取消")), save = try button(L("保存"))
         for control in [quit, cancel, save] {
             try require(ancestors(of: control).contains(where: { $0 === footer }), "footer action escaped the footer")
         }
@@ -313,7 +313,7 @@ enum SettingsLayoutSmoke {
             guard let control = visible.compactMap({ $0 as? NSButton }).first(where: { $0.title == title }) else { throw failure("missing footer button") }
             return control.convert(control.bounds, to: content)
         }
-        let quit = try frame(L("退出 SNOOPY")), cancel = try frame(L("取消")), save = try frame(L("保存"))
+        let quit = try frame(L("退出 Snoopy")), cancel = try frame(L("取消")), save = try frame(L("保存"))
         let footerFrame = footer.convert(footer.bounds, to: content)
         try require(quit.maxX < cancel.minX && cancel.maxX < save.minX, "\(name): footer action order is incorrect")
         try require(abs(quit.midY - cancel.midY) < 2 && abs(save.midY - cancel.midY) < 2, "\(name): footer actions are vertically misaligned")
@@ -354,7 +354,7 @@ enum SettingsLayoutSmoke {
             throw failure("\(name): header title, version or project link is absent")
         }
         let expectedVersion = ProcessInfo.processInfo.environment["SNOOPY_SMOKE_EXPECTED_VERSION"] ?? "2.0.001"
-        try require(title.stringValue == "SNOOPY ScreenSaver", "\(name): product title spelling differs from the requested title")
+        try require(title.stringValue == "Snoopy ScreenSaver", "\(name): product title spelling differs from the requested title")
         try require(version.stringValue == "v" + expectedVersion, "\(name): displayed version is incorrect")
         // AppKit may retain its default internal cell title for an image-only
         // button; imagePosition determines whether any title is rendered.
@@ -421,7 +421,7 @@ enum SettingsLayoutSmoke {
         try require(goldPixels > 10 && whitePixels > 3 && blackPixels > 3,
                     "\(name): header image properties exist but the original artwork did not render")
 
-        guard let quitControl = visible.compactMap({ $0 as? NSButton }).first(where: { $0.title == L("退出 SNOOPY") }),
+        guard let quitControl = visible.compactMap({ $0 as? NSButton }).first(where: { $0.title == L("退出 Snoopy") }),
               let quitBitmap = quitControl.bitmapImageRepForCachingDisplay(in: quitControl.bounds) else {
             throw failure("could not inspect Quit rendering")
         }

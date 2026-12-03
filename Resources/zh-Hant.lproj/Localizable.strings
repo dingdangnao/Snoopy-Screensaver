@@ -1,13 +1,13 @@
-/* SNOOPY — Localizable.strings (zh-Hant)
+/* Snoopy — Localizable.strings (zh-Hant)
    Keys are the Simplified Chinese source texts used in the code. */
 
 
-/* ---- Product name. "SNOOPY" is always written in capitals. ---- */
+/* ---- Product name. "Snoopy" is always written in capitals. ---- */
 
 /* Title of the settings window and of the hand-off sheet */
-"SNOOPY 设置" = "SNOOPY 設定";
+"Snoopy 设置" = "Snoopy 設定";
 /* Menu item and red button in the settings footer */
-"退出 SNOOPY" = "結束 SNOOPY";
+"退出 Snoopy" = "結束 Snoopy";
 
 /* ---- Settings window: buttons ---- */
 
@@ -15,7 +15,7 @@
 "取消" = "取消";
 /* Hand-off sheet shown by the screen saver host */
 "关闭" = "關閉";
-/* Hand-off sheet: opens the settings window of the SNOOPY app */
+/* Hand-off sheet: opens the settings window of the Snoopy app */
 "打开设置" = "打開設定";
 
 /* ---- Settings window: Display & Sound section ---- */
@@ -91,7 +91,7 @@
 /* ---- Screen saver: missing asset pack ---- */
 
 /* %@ is a folder path. The first line is emphasized; keep the path after the line break */
-"请将 SNOOPY 素材包放置到\n%@ 中。" = "請將 SNOOPY 素材包放置到\n%@ 中。";
+"请将 Snoopy 素材包放置到\n%@ 中。" = "請將 Snoopy 素材包放置到\n%@ 中。";
 
 /* ---- Menu bar menu ---- */
 
@@ -110,9 +110,9 @@
 /* %@ is a weather status line that reports a problem */
 "更新状态：%@" = "更新狀態：%@";
 /* Turns the live wallpaper on */
-"开始 SNOOPY 壁纸" = "開始 SNOOPY 動態桌面";
+"开始 Snoopy 壁纸" = "開始 Snoopy 動態桌面";
 /* Turns the live wallpaper off */
-"停止 SNOOPY 壁纸" = "停止 SNOOPY 動態桌面";
+"停止 Snoopy 壁纸" = "停止 Snoopy 動態桌面";
 /* Skips to the next scene */
 "下一个场景" = "下一個場景";
 /* Disabled menu item */
@@ -135,7 +135,7 @@
 "设置不可用" = "無法打開設定";
 "确定" = "好";
 /* Launch at Login needs the app in the Applications folder */
-"请先安装 SNOOPY" = "請先安裝 SNOOPY";
+"请先安装 Snoopy" = "請先安裝 Snoopy";
 "开机启动选项无效" = "「在登入時打開」選項無效";
 
 /* ---- Weather conditions ---- */
@@ -209,7 +209,7 @@
 "API Key 保存后无法读取，请重试" = "儲存後無法讀取 API Key，請再試一次";
 "无法检查 API Key" = "無法檢查 API Key";
 /* The companion app that stores the key could not be found */
-"控制程序不可用" = "無法使用 SNOOPY App";
+"控制程序不可用" = "無法使用 Snoopy App";
 
 /* ---- Asset pack errors and installer output ---- */
 

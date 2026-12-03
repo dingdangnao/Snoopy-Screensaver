@@ -17,10 +17,10 @@ xcodebuild \
   "CODE_SIGN_IDENTITY=$SNOOPY_CODE_SIGN_IDENTITY" \
   CODE_SIGN_STYLE=Manual \
   build
-PRODUCT="$DERIVED/Build/Products/Release/SNOOPY.saver"
+PRODUCT="$DERIVED/Build/Products/Release/Snoopy.saver"
 /usr/bin/codesign --verify --deep --strict "$PRODUCT"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PRODUCT/Contents/Info.plist")"
-PKG="${1:-$ROOT/.release-archive/SNOOPY-$VERSION.pkg}"
+PKG="${1:-$ROOT/.release-archive/Snoopy-$VERSION.pkg}"
 "$ROOT/scripts/package_pkg.sh" "$PRODUCT" "$PKG"
 if ! xcrun notarytool submit "$PKG" --keychain-profile "$SNOOPY_NOTARY_PROFILE" --wait \
     | tee /dev/stderr | grep 'status: Accepted' >/dev/null; then

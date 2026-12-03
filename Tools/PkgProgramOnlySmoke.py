@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix="pkg-program-only-", dir=ROOT / ".tmp") 
     for asset_path in ["Contents/Resources/SnoopyAssets", "Contents/Resources/DerivedMedia",
                        "Contents/Helpers/Extra/AssetPack", "Contents/Resources/extra/example.icasset"]:
         with tempfile.TemporaryDirectory(dir=work) as fixture:
-            saver = Path(fixture) / "SNOOPY.saver"
+            saver = Path(fixture) / "Snoopy.saver"
             helper = saver / "Contents/Helpers/SnoopyCompanion.app/Contents/MacOS/SnoopyCompanion"
             helper.parent.mkdir(parents=True)
             helper.write_text("#!/bin/bash\nexit 0\n")

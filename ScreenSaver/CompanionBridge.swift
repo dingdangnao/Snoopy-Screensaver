@@ -11,8 +11,7 @@ enum SnoopyCompanionBridge {
     static var isCompanion: Bool { Bundle.main.bundleIdentifier == identifier }
     static var isDisabled: Bool { ProcessInfo.processInfo.environment["SNOOPY_DISABLE_COMPANION"] == "1" }
     static let runtimeRoot = (ProcessInfo.processInfo.environment["SNOOPY_RUNTIME_ROOT"].map { URL(fileURLWithPath: $0) }
-        ?? AssetPackSupport.userHomeURL
-        .appendingPathComponent("Library/Application Support/SNOOPY/Runtime", isDirectory: true)
+        ?? AssetPackSupport.supportDirectory.appendingPathComponent("Runtime", isDirectory: true)
     )
 
     struct Usage: Codable {
@@ -30,10 +29,10 @@ enum SnoopyCompanionBridge {
         if isCompanion { return Bundle.main.bundleURL }
         let owner = Bundle(for: BridgeBundleMarker.self)
         let candidates = [
-            AssetPackSupport.userHomeURL.appendingPathComponent("Applications/SNOOPY.app"),
+            AssetPackSupport.userHomeURL.appendingPathComponent("Applications/Snoopy.app"),
             owner.bundleURL.appendingPathComponent("Contents/Helpers/SnoopyCompanion.app"),
             AssetPackSupport.userHomeURL
-                .appendingPathComponent("Library/Screen Savers/SNOOPY.saver/Contents/Helpers/SnoopyCompanion.app"),
+                .appendingPathComponent("Library/Screen Savers/Snoopy.saver/Contents/Helpers/SnoopyCompanion.app"),
         ]
         return candidates.first {
             Bundle(url: $0)?.bundleIdentifier == identifier
@@ -185,14 +184,14 @@ enum SnoopyCompanionBridge {
         let payload = try JSONSerialization.data(withJSONObject: ["provider": provider, "key": key])
         let result = try await runCredentialProcess(arguments: ["--store-credential"], input: payload)
         guard result.status == 0 else {
-            throw NSError(domain: "SNOOPY", code: Int(result.status),
+            throw NSError(domain: "Snoopy", code: Int(result.status),
                           userInfo: [NSLocalizedDescriptionKey: result.json?["errorTitle"] as? String ?? L("API Key 保存失败")])
         }
         // A successful write in the saving process alone is insufficient. A
         // fresh process must read the committed pointer before the UI clears it.
         let expectedReadable = !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard try await credentialIsReadable(provider: provider) == expectedReadable else {
-            throw NSError(domain: "SNOOPY", code: 3, userInfo: [NSLocalizedDescriptionKey: L("API Key 保存后无法读取，请重试")])
+            throw NSError(domain: "Snoopy", code: 3, userInfo: [NSLocalizedDescriptionKey: L("API Key 保存后无法读取，请重试")])
         }
     }
 
@@ -200,7 +199,7 @@ enum SnoopyCompanionBridge {
         guard !isDisabled else { return false }
         let result = try await runCredentialProcess(arguments: ["--check-credential", provider])
         guard (result.status == 0 || result.status == 3), let readable = result.json?["readable"] as? Bool else {
-            throw NSError(domain: "SNOOPY", code: Int(result.status),
+            throw NSError(domain: "Snoopy", code: Int(result.status),
                           userInfo: [NSLocalizedDescriptionKey: L("无法检查 API Key")])
         }
         return readable
@@ -209,7 +208,7 @@ enum SnoopyCompanionBridge {
     private static func runCredentialProcess(arguments: [String], input payload: Data? = nil) async throws
         -> (status: Int32, json: [String: Any]?) {
         guard let executable = applicationURL?.appendingPathComponent("Contents/MacOS/SnoopyCompanion") else {
-            throw NSError(domain: "SNOOPY", code: 1, userInfo: [NSLocalizedDescriptionKey: L("控制程序不可用")])
+            throw NSError(domain: "Snoopy", code: 1, userInfo: [NSLocalizedDescriptionKey: L("控制程序不可用")])
         }
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {

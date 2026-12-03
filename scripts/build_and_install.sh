@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 PROJECT="$ROOT/SnoopyTVScreenSaver.xcodeproj"
 DERIVED="$ROOT/.build-xcode"
-SUPPORT="$HOME/Library/Application Support/SNOOPY/AssetPack"
+SUPPORT="$HOME/Library/Application Support/Snoopy/AssetPack"
 SIGN_IDENTITY="${SNOOPY_CODE_SIGN_IDENTITY:--}"
 UPDATE_ASSETS=0
 case "${1:-}" in
@@ -48,7 +48,7 @@ xcodebuild \
   "${SIGN_ARGS[@]}" \
   build
 
-PRODUCT="$DERIVED/Build/Products/Release/SNOOPY.saver"
+PRODUCT="$DERIVED/Build/Products/Release/Snoopy.saver"
 [ -d "$PRODUCT" ] || { echo "未找到构建产物：$PRODUCT" >&2; exit 3; }
 ARGS=("$PRODUCT")
 if [ -d "$ROOT/Resources/SnoopyAssets" ]; then

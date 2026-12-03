@@ -35,7 +35,7 @@ private final class FixtureLocationManager: CLLocationManager {
 @main struct WeatherLocationSmoke {
     @MainActor static func main() async throws {
         let environment = ProcessInfo.processInfo.environment
-        let productionCache = AssetPackSupport.userHomeURL.appendingPathComponent("Library/Application Support/SNOOPY/Weather").standardizedFileURL
+        let productionCache = AssetPackSupport.userHomeURL.appendingPathComponent("Library/Application Support/Snoopy/Weather").standardizedFileURL
         guard CommandLine.arguments.count == 2,
               let suite = environment["SNOOPY_PREFERENCES_SUITE"], !suite.isEmpty,
               suite != "com.dingdangnao.snoopy.shared",

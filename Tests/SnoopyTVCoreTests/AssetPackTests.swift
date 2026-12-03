@@ -38,6 +38,32 @@ final class AssetPackTests: XCTestCase {
         return saver
     }
 
+    func testEarlierSupportFolderAdoptsCurrentSpellingAndKeepsItsContents() throws {
+        let volume = ProcessInfo.processInfo.environment["SNOOPY_TEST_VOLUME"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.temporaryDirectory
+        let parent = volume.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let manager = FileManager.default
+        let earlier = parent.appendingPathComponent("SNOOPY")
+        try manager.createDirectory(at: earlier.appendingPathComponent("AssetPack"), withIntermediateDirectories: true)
+        try Data("pack".utf8).write(to: earlier.appendingPathComponent("AssetPack/asset-index.json"))
+        try Data().write(to: earlier.appendingPathComponent("program-install.lock"))
+        // The installer creates the folder and its lock before migrating;
+        // only a case-sensitive volume makes that a second folder.
+        let current = parent.appendingPathComponent("Snoopy")
+        try manager.createDirectory(at: current, withIntermediateDirectories: true)
+        try Data().write(to: current.appendingPathComponent("program-install.lock"))
+
+        AssetPackSupport.adoptSupportDirectoryName(in: parent)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: parent.path), ["Snoopy"])
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: current.path).sorted(), ["AssetPack", "program-install.lock"])
+        XCTAssertEqual(try Data(contentsOf: current.appendingPathComponent("AssetPack/asset-index.json")), Data("pack".utf8))
+
+        AssetPackSupport.adoptSupportDirectoryName(in: parent)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: parent.path), ["Snoopy"])
+        AssetPackSupport.adoptSupportDirectoryName(in: parent.appendingPathComponent("absent"))
+    }
+
     func testLegacyMigrationThresholdUsesStrictDecimalLogicalBytes() throws {
         try temporary { root in
             let threshold = AssetPackSupport.legacyAssetMigrationThreshold

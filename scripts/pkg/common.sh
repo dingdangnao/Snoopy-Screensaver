@@ -4,7 +4,7 @@ set -euo pipefail
 
 pkg_require_user_home() {
   local target="${1:-}" recorded_home actual_home environment_home target_home
-  [ "$(/usr/bin/id -u)" -ne 0 ] || { echo 'SNOOPY 必须安装到当前用户。' >&2; return 77; }
+  [ "$(/usr/bin/id -u)" -ne 0 ] || { echo 'Snoopy 必须安装到当前用户。' >&2; return 77; }
   recorded_home="$(/usr/bin/dscacheutil -q user -a uid "$(/usr/bin/id -u)" | /usr/bin/awk '/^dir: / {sub(/^dir: /, ""); print; exit}')"
   [ -n "$recorded_home" ] && [ -d "$recorded_home" ] && [ -n "${HOME:-}" ] && [ -d "$target" ] || return 77
   actual_home="$(cd "$recorded_home" && pwd -P)"
@@ -31,6 +31,6 @@ pkg_require_contained_parent() {
 pkg_require_payload_path() {
   local token="${SNOOPY_PKG_PAYLOAD##*/}"
   [[ "$token" =~ ^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$ ]] || return 77
-  [ "$SNOOPY_PKG_PAYLOAD" = "Library/Application Support/SNOOPY/Installer Payloads/$token" ] || return 77
+  [ "$SNOOPY_PKG_PAYLOAD" = "Library/Application Support/Snoopy/Installer Payloads/$token" ] || return 77
   pkg_require_contained_parent "$PKG_USER_HOME/$SNOOPY_PKG_PAYLOAD"
 }

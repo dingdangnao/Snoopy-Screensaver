@@ -23,8 +23,8 @@ with tempfile.TemporaryDirectory(prefix="pkg-archive-", dir=ROOT / ".tmp") as te
     assert info.attrib["relocatable"] == "false"
     assert int(info.find("payload").attrib["installKBytes"]) > 0
     assert not info.findall(".//bundle"), "staging payload must not relocate installed bundles"
-    payload_saver, = extracted.rglob("SNOOPY.saver")
-    assert [item.name for item in payload_saver.parent.iterdir()] == ["SNOOPY.saver"], "PKG payload must contain only the program"
+    payload_saver, = extracted.rglob("Snoopy.saver")
+    assert [item.name for item in payload_saver.parent.iterdir()] == ["Snoopy.saver"], "PKG payload must contain only the program"
     assert not any(item.name in {"SnoopyAssets", "DerivedMedia", "AssetPack"} or item.suffix == ".icasset"
                    for item in payload_saver.rglob("*")), "PKG must not contain media packs"
     subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(payload_saver)], check=True)

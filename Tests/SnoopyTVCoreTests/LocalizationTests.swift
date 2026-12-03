@@ -126,13 +126,13 @@ final class LocalizationTests: XCTestCase {
                 for (key, value) in try Self.table(language, name) {
                     var rest = Substring(value)
                     while let found = rest.range(of: "snoopy", options: .caseInsensitive) {
-                        XCTAssertEqual(String(rest[found]), "SNOOPY", "\(language)/\(name).strings: \"\(key)\" = \"\(value)\"")
+                        XCTAssertEqual(String(rest[found]), "Snoopy", "\(language)/\(name).strings: \"\(key)\" = \"\(value)\"")
                         rest = rest[found.upperBound...]
                     }
-                    if key.contains("SNOOPY") { XCTAssertTrue(value.contains("SNOOPY"), "\(language): \"\(key)\" lost the product name") }
+                    if key.contains("Snoopy") { XCTAssertTrue(value.contains("Snoopy"), "\(language): \"\(key)\" lost the product name") }
                 }
             }
-            XCTAssertEqual(try Self.table(language, "InfoPlist")["CFBundleDisplayName"], "SNOOPY")
+            XCTAssertEqual(try Self.table(language, "InfoPlist")["CFBundleDisplayName"], "Snoopy")
         }
     }
 

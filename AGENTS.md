@@ -9,7 +9,7 @@
 - `scripts/build_and_install.sh` replaces the user's installed saver and app; do not run it unasked.
 
 ## Localization
-- User-visible text is written in Simplified Chinese at the call site as `L("…")`; the product name is always `SNOOPY`. Text that is saved or handed to another process (the weather status, weather errors) is built with `LM("…")` and translated where it is shown.
+- User-visible text is written in Simplified Chinese at the call site as `L("…")`; the product name is always `Snoopy`. Text that is saved or handed to another process (the weather status, weather errors) is built with `LM("…")` and translated where it is shown.
 - Tables: `Resources/{en,ja,ko,zh-Hans,zh-Hant}.lproj/Localizable.strings` and `InfoPlist.strings`. A new key goes into all five; `LocalizationTests` compares the tables with the sources. The saver gets them from the Xcode project, the companion from `scripts/build_companion.sh`.
 - `SnoopyLocalization` picks the table from the user's language list, with English for every other language. `Bundle.localizedString` would not: a loaded bundle gets the language of its host, and the system's saver host is English-only.
 - Tests and standalone tools have no tables and show the Chinese source text. To run a tool in a language: `SNOOPY_LOCALIZATION_RESOURCES=$PWD/Resources <tool> -AppleLanguages '(ja)'`.

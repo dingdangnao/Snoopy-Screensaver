@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify cross-process sync under the actual macOS App Sandbox.
 
-With --bundle /path/SNOOPY.saver, additionally display two isolated sandboxed
+With --bundle /path/Snoopy.saver, additionally display two isolated sandboxed
 saver hosts. User preferences, login items and the installed app are untouched.
 """
 import argparse
@@ -172,7 +172,7 @@ finally:
     preference.unlink(missing_ok=True)
     container = Path.home() / "Library" / "Containers" / identifier / "Data" / "Library"
     (container / "Preferences" / (suite + ".plist")).unlink(missing_ok=True)
-    shutil.rmtree(container / "Caches" / "SNOOPY" / "DisplayPlayback" / ("screensaver" if args.bundle else group), ignore_errors=True)
+    shutil.rmtree(container / "Caches" / "Snoopy" / "DisplayPlayback" / ("screensaver" if args.bundle else group), ignore_errors=True)
     for stream in streams:
         stream.close()
     (work / ("render-observations.json" if args.bundle else "observations.json")).write_text(json.dumps(records, indent=2))

@@ -15,7 +15,7 @@ enum PlaybackContinuitySmoke {
               env["SNOOPY_RUNTIME_ROOT"] != nil, env["SNOOPY_WEATHER_CACHE_ROOT"] != nil,
               let defaults = UserDefaults(suiteName: suite),
               let bundle = Bundle(path: CommandLine.arguments[1]) else {
-            throw failure("usage: isolated SNOOPY_* environment PlaybackContinuitySmoke /path/to/SNOOPY.saver /path/to/output")
+            throw failure("usage: isolated SNOOPY_* environment PlaybackContinuitySmoke /path/to/Snoopy.saver /path/to/output")
         }
         let output = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -31,7 +31,7 @@ enum PlaybackContinuitySmoke {
             throw failure("bundle missing saver view or diagnostics")
         }
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.title = "SNOOPY Playback Continuity"
+        window.title = "Snoopy Playback Continuity"
         window.isReleasedWhenClosed = false
         window.contentView = view
         window.center()

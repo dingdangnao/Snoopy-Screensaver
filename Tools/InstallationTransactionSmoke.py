@@ -32,7 +32,7 @@ def bundle(path, version):
 set -euo pipefail
 if [ "${1:-}" = --prepare-assets ]; then
   [ "$SNOOPY_INSTALL_TEST_FAILURE" != assets ] || exit 7
-  if [ ! -f "$SNOOPY_INSTALL_TEST_ROOT/Library/Application Support/SNOOPY/AssetPack/fixture" ]; then
+  if [ ! -f "$SNOOPY_INSTALL_TEST_ROOT/Library/Application Support/Snoopy/AssetPack/fixture" ]; then
     [[ "$*" = *"--allow-missing-assets"* ]] || exit 7
   fi
 fi
@@ -46,15 +46,22 @@ def digest_tree(path):
 
 
 def run_case(directory, name, *, existing=False, assets=True, failure="", unrelated=False,
-             legacy_name="SNOOPY.saver", unrelated_saver=False):
+             legacy_name="Snoopy.saver", unrelated_saver=False, earlier_names=False):
     case = directory / name
     case.mkdir()
     user = case / "user"
-    support = user / "Library/Application Support/SNOOPY"
-    saver = user / "Library/Screen Savers/SNOOPY.saver"
+    support = user / "Library/Application Support/Snoopy"
+    saver = user / "Library/Screen Savers/Snoopy.saver"
     old_saver = saver.with_name(legacy_name)
-    app = user / "Applications/SNOOPY.app"
-    product = case / "product/SNOOPY.saver"
+    app = user / "Applications/Snoopy.app"
+    old_app = app
+    if earlier_names:
+        # Version 1 installed SNOOPY.saver and SNOOPY.app. Its SNOOPY support
+        # folder is renamed by the companion itself (see AssetPackTests).
+        old_saver = saver.with_name("SNOOPY.saver")
+        old_app = app.with_name("SNOOPY.app")
+        legacy_name = "SNOOPY.saver"
+    product = case / "product/Snoopy.saver"
     helper = product / "Contents/Helpers/SnoopyCompanion.app"
     bundle(helper, "new")
     (product / "Contents/Resources").mkdir(parents=True)
@@ -66,8 +73,8 @@ def run_case(directory, name, *, existing=False, assets=True, failure="", unrela
     if existing:
         shutil.copytree(product, old_saver)
         (old_saver / "version").write_text("old-saver")
-        bundle(app, "old-app")
-    neighbor = saver.with_name("SNOOPY-copy.saver")
+        bundle(old_app, "old-app")
+    neighbor = saver.with_name("Snoopy-copy.saver")
     if unrelated_saver:
         shutil.copytree(product, neighbor)
         (neighbor / "version").write_text("unrelated-saver")
@@ -75,7 +82,7 @@ def run_case(directory, name, *, existing=False, assets=True, failure="", unrela
     if unrelated:
         bundle(app, "unrelated")
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.example.other"}))
-    before_app = digest_tree(app) if app.exists() else None
+    before_app = digest_tree(old_app) if old_app.exists() else None
     before_saver = digest_tree(old_saver) if old_saver.exists() else None
     before_assets = digest_tree(support / "AssetPack")
     mocks = case / "mocks"
@@ -87,7 +94,7 @@ exit 1
     executable(mocks / "register", '#!/bin/bash\nprintf "register:%s\\n" "$*" >> "$SNOOPY_INSTALL_TEST_TRACE"\n')
     executable(mocks / "sign", '''#!/bin/bash
 if [[ "$*" = *"--force"* ]] || [[ "$*" = *"--sign"* ]]; then exit 99; fi
-if [ "$SNOOPY_INSTALL_TEST_FAILURE" = sign ] && [[ "$*" = *".SNOOPY-install."* ]]; then exit 9; fi
+if [ "$SNOOPY_INSTALL_TEST_FAILURE" = sign ] && [[ "$*" = *".Snoopy-install."* ]]; then exit 9; fi
 exit 0
 ''')
     executable(mocks / "open", '''#!/bin/bash
@@ -95,7 +102,7 @@ printf 'open:%s\n' "$*" >> "$SNOOPY_INSTALL_TEST_TRACE"
 [ "$SNOOPY_INSTALL_TEST_FAILURE" != open ]
 ''')
     executable(mocks / "mv", '''#!/bin/bash
-if [ "$SNOOPY_INSTALL_TEST_FAILURE" = move-app ] && [[ "$1" = *".SNOOPY-install."*"SNOOPY.app" ]]; then exit 9; fi
+if [ "$SNOOPY_INSTALL_TEST_FAILURE" = move-app ] && [[ "$1" = *".Snoopy-install."*"Snoopy.app" ]]; then exit 9; fi
 exec /bin/mv "$@"
 ''')
     transformed = SOURCE.replace("$HOME", "$SNOOPY_INSTALL_TEST_ROOT")
@@ -121,34 +128,40 @@ exec /bin/mv "$@"
     if success:
         assert (app / "version").read_text() == "new"
         assert (saver / "version").read_text() == "new"
+        # Also on a volume that resolves either spelling, the names are current.
+        assert "Snoopy.app" in os.listdir(app.parent) and "SNOOPY.app" not in os.listdir(app.parent), name
+        assert "Snoopy.saver" in os.listdir(saver.parent) and "SNOOPY.saver" not in os.listdir(saver.parent), name
         expected_refresh = [f"pkill:-x -u {os.getuid()} WallpaperLegacyExtension",
                             f"pkill:-x -u {os.getuid()} WallpaperAgent"]
         assert refresh_actions == expected_refresh, (name, trace_lines)
         assert trace_lines[-3:] == [f"open:{app}", *expected_refresh], (name, trace_lines)
         if existing:
             backup, = (support / "Backups").iterdir()
-            assert digest_tree(backup / "SNOOPY.app") == before_app
+            assert digest_tree(backup / "Snoopy.app") == before_app
             assert digest_tree(backup / legacy_name) == before_saver
     else:
         assert not refresh_actions, (name, trace_lines)
-        assert (digest_tree(app) if app.exists() else None) == before_app, name
+        assert (digest_tree(old_app) if old_app.exists() else None) == before_app, name
         assert (digest_tree(old_saver) if old_saver.exists() else None) == before_saver, name
     assert (digest_tree(neighbor) if neighbor.exists() else None) == before_neighbor, name
     assert digest_tree(support / "AssetPack") == before_assets, name
-    assert not list(user.rglob(".SNOOPY-install.*")), name
+    assert not list(user.rglob(".Snoopy-install.*")), name
     print(f"PASS {name}")
 
 
 if __name__ == "__main__":
     (REPO / ".tmp").mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="installation-smoke-", dir=REPO / ".tmp") as temporary:
+    # SNOOPY_SMOKE_VOLUME runs the cases on another volume, e.g. a case-sensitive one.
+    volume = os.environ.get("SNOOPY_SMOKE_VOLUME") or REPO / ".tmp"
+    with tempfile.TemporaryDirectory(prefix="installation-smoke-", dir=volume) as temporary:
         root = Path(temporary)
         run_case(root, "program-only-first-install", assets=False)
         run_case(root, "program-only-upgrade", existing=True, assets=False)
         run_case(root, "asset-migration-error-protects-install", existing=True, failure="assets")
         run_case(root, "fresh-install")
         run_case(root, "upgrade", existing=True)
-        run_case(root, "upgrade-original-Snoopy-name", existing=True, legacy_name="Snoopy.saver")
+        run_case(root, "upgrade-from-SNOOPY-names", existing=True, earlier_names=True)
+        run_case(root, "rollback-from-SNOOPY-names", existing=True, earlier_names=True, failure="move-app")
         run_case(root, "preserve-other-saver-names", existing=True, unrelated_saver=True)
         run_case(root, "rollback-app-move", existing=True, failure="move-app")
         run_case(root, "rollback-app-launch", existing=True, failure="open")

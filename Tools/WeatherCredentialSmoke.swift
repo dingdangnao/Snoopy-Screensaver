@@ -29,7 +29,7 @@ import Security
             var trusted: SecTrustedApplication?
             try require(SecTrustedApplicationCreateFromPath(nil, &trusted) == errSecSuccess, "trusted application")
             var access: SecAccess?
-            try require(SecAccessCreate("SNOOPY credential test" as CFString, [trusted!] as CFArray, &access) == errSecSuccess, "access")
+            try require(SecAccessCreate("Snoopy credential test" as CFString, [trusted!] as CFArray, &access) == errSecSuccess, "access")
             var item = query
             item[kSecValueData as String] = Data(first.utf8)
             item[kSecAttrAccess as String] = access

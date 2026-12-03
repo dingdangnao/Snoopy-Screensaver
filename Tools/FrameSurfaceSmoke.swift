@@ -11,7 +11,7 @@ enum FrameSurfaceSmoke {
     static func main() throws {
         guard CommandLine.arguments.count == 2,
               let bundle = Bundle(path: CommandLine.arguments[1]) else {
-            throw failure("usage: FrameSurfaceSmoke /path/to/SNOOPY.saver")
+            throw failure("usage: FrameSurfaceSmoke /path/to/Snoopy.saver")
         }
         let token = UUID().uuidString
         let suite = "com.dingdangnao.snoopy.frame-surface-smoke.\(token)"

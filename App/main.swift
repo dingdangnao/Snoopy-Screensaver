@@ -167,9 +167,9 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if SnoopyPreferences.menuBarIconVisible {
             if statusItem == nil {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-                item.button?.image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "SNOOPY")
+                item.button?.image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "Snoopy")
                 item.button?.image?.isTemplate = true
-                item.button?.toolTip = "SNOOPY"
+                item.button?.toolTip = "Snoopy"
                 statusItem = item
             }
         } else if let item = statusItem {
@@ -233,7 +233,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var value = wallpaper.diagnostics()
         value["menuIconVisible"] = statusItem != nil
         value["menuItems"] = statusItem?.menu?.items.count ?? 0
-        value["menuAction"] = wallpaper.enabled ? L("停止 SNOOPY 壁纸") : L("开始 SNOOPY 壁纸")
+        value["menuAction"] = wallpaper.enabled ? L("停止 Snoopy 壁纸") : L("开始 Snoopy 壁纸")
         value["weatherRefreshing"] = weather.isRefreshing
         value["weatherUsageActive"] = weather.isUsageActive
         if let nextRefresh = weather.nextRefreshAt { value["weatherNextRefreshAt"] = nextRefresh.timeIntervalSince1970 }
@@ -277,7 +277,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        let toggle = NSMenuItem(title: wallpaper.enabled ? L("停止 SNOOPY 壁纸") : L("开始 SNOOPY 壁纸"), action: #selector(toggleWallpaper(_:)), keyEquivalent: "")
+        let toggle = NSMenuItem(title: wallpaper.enabled ? L("停止 Snoopy 壁纸") : L("开始 Snoopy 壁纸"), action: #selector(toggleWallpaper(_:)), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)
         let nextScene = NSMenuItem(title: L("下一个场景"), action: #selector(advanceWallpaperScene(_:)), keyEquivalent: "")
@@ -304,7 +304,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(loginSettings)
         }
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: L("退出 SNOOPY"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: L("退出 Snoopy"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
         menu.addItem(quit)
     }
@@ -312,12 +312,12 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func installApplicationMenu() {
         let main = NSMenu()
         let applicationItem = NSMenuItem()
-        let applicationMenu = NSMenu(title: "SNOOPY")
+        let applicationMenu = NSMenu(title: "Snoopy")
         let settings = NSMenuItem(title: L("设置…"), action: #selector(showSettings(_:)), keyEquivalent: ",")
         settings.target = self
         applicationMenu.addItem(settings)
         applicationMenu.addItem(.separator())
-        let quit = NSMenuItem(title: L("退出 SNOOPY"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: L("退出 Snoopy"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
         applicationMenu.addItem(quit)
         applicationItem.submenu = applicationMenu
@@ -375,7 +375,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func presentSettings() -> Bool {
         do {
             // Settings can become key in an accessory app without adding a
-            // second SNOOPY icon to the Dock.
+            // second Snoopy icon to the Dock.
             NSApp.setActivationPolicy(.accessory)
             // Reopening from either entry point must preserve unsaved edits.
             if let panel = configurationWindow, panel.isVisible || panel.isMiniaturized {
@@ -471,7 +471,7 @@ if arguments.contains("--login-item-status") || arguments.contains("--set-login-
             do {
                 try LoginItemManager.setEnabled(value == "enabled")
             } catch {
-                result["errorTitle"] = LoginItemManager.isInstalledApplication ? L("无法更改开机启动") : L("请先安装 SNOOPY")
+                result["errorTitle"] = LoginItemManager.isInstalledApplication ? L("无法更改开机启动") : L("请先安装 Snoopy")
                 exitCode = 3
             }
             DistributedNotificationCenter.default().postNotificationName(
@@ -552,6 +552,7 @@ if let output = argument("--weather-flow-smoke") {
 #endif
 
 if arguments.contains("--prepare-assets") {
+    AssetPackSupport.adoptSupportDirectoryName()
     do {
         var owner = Bundle.main.bundleURL
         for _ in 0..<3 { owner.deleteLastPathComponent() }

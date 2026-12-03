@@ -1,12 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-PRODUCT="${1:-$ROOT/.build-xcode/Build/Products/Release/SNOOPY.saver}"
+PRODUCT="${1:-$ROOT/.build-xcode/Build/Products/Release/Snoopy.saver}"
 OUTPUT="${2:-}"
 ASSET_SOURCE=""
 if [ "$#" -gt 2 ]; then
   if [ "$#" -ne 4 ] || [ "$3" != --include-assets ]; then
-    echo '用法：package_release.sh [SNOOPY.saver] [output.zip] [--include-assets /path/AssetPack]' >&2
+    echo '用法：package_release.sh [Snoopy.saver] [output.zip] [--include-assets /path/AssetPack]' >&2
     exit 2
   fi
   ASSET_SOURCE="$4"
@@ -15,12 +15,12 @@ if [ "$#" -gt 2 ]; then
   [ ! -L "$ASSET_SOURCE/SnoopyAssets" ]
 fi
 [ -x "$PRODUCT/Contents/Helpers/SnoopyCompanion.app/Contents/MacOS/SnoopyCompanion" ] \
-  || { echo "未找到已构建的 SNOOPY.saver：$PRODUCT" >&2; exit 3; }
+  || { echo "未找到已构建的 Snoopy.saver：$PRODUCT" >&2; exit 3; }
 [ ! -e "$PRODUCT/Contents/Resources/SnoopyAssets" ]
 [ ! -e "$PRODUCT/Contents/Resources/DerivedMedia" ]
 codesign --verify --deep --strict "$PRODUCT"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PRODUCT/Contents/Info.plist")"
-OUTPUT="${OUTPUT:-$ROOT/.release-archive/SNOOPY-$VERSION-program.zip}"
+OUTPUT="${OUTPUT:-$ROOT/.release-archive/Snoopy-$VERSION-program.zip}"
 mkdir -p "$(dirname "$OUTPUT")" "$ROOT/.release-archive"
 STAGING="$(mktemp -d "$ROOT/.release-archive/package.XXXXXX")"
 ARCHIVE_TEMP=""
@@ -29,7 +29,7 @@ cleanup() {
   if [ -n "$ARCHIVE_TEMP" ]; then rm -f "$ARCHIVE_TEMP"; fi
 }
 trap cleanup EXIT
-PACKAGE="$STAGING/SNOOPY"
+PACKAGE="$STAGING/Snoopy"
 mkdir -p "$PACKAGE"
 copy_asset_tree() {
   local source="$1" target="$2" source_kb available_kb
@@ -45,7 +45,7 @@ copy_asset_tree() {
   fi
   ditto "$source" "$target"
 }
-ditto "$PRODUCT" "$PACKAGE/SNOOPY.saver"
+ditto "$PRODUCT" "$PACKAGE/Snoopy.saver"
 cp "$ROOT/scripts/install_saver.sh" "$PACKAGE/install_saver.sh"
 if [ -n "$ASSET_SOURCE" ]; then
   mkdir -p "$PACKAGE/AssetPack"
@@ -58,11 +58,11 @@ if [ -n "$ASSET_SOURCE" ]; then
     copy_asset_tree "$ASSET_SOURCE/DerivedMedia" "$PACKAGE/AssetPack/DerivedMedia"
   fi
 fi
-cat > "$PACKAGE/Install SNOOPY.command" <<'INSTALL'
+cat > "$PACKAGE/Install Snoopy.command" <<'INSTALL'
 #!/bin/bash
 set -euo pipefail
 HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-ARGS=("$HERE/SNOOPY.saver")
+ARGS=("$HERE/Snoopy.saver")
 if [ -f "$HERE/AssetPack/asset-index.json" ]; then
   ARGS+=(--assets-source "$HERE/AssetPack")
   if [ -f "$HERE/AssetPack/DerivedMedia/derived-media-index.json" ]; then
@@ -71,8 +71,8 @@ if [ -f "$HERE/AssetPack/asset-index.json" ]; then
 fi
 exec /bin/bash "$HERE/install_saver.sh" "${ARGS[@]}"
 INSTALL
-chmod +x "$PACKAGE/Install SNOOPY.command" "$PACKAGE/install_saver.sh"
-ARCHIVE_TEMP="$(mktemp "$(dirname "$OUTPUT")/.SNOOPY-package.XXXXXX")"
+chmod +x "$PACKAGE/Install Snoopy.command" "$PACKAGE/install_saver.sh"
+ARCHIVE_TEMP="$(mktemp "$(dirname "$OUTPUT")/.Snoopy-package.XXXXXX")"
 python3 "$ROOT/scripts/create_release_zip.py" "$PACKAGE" "$ARCHIVE_TEMP"
 mv -f "$ARCHIVE_TEMP" "$OUTPUT"
 if [ -n "$ASSET_SOURCE" ]; then

@@ -258,7 +258,7 @@ public enum SnoopyPreferences {
     }
     public static var weatherCacheDirectory: URL {
         if let override = ProcessInfo.processInfo.environment["SNOOPY_WEATHER_CACHE_ROOT"] { return URL(fileURLWithPath: override, isDirectory: true) }
-        return AssetPackSupport.userHomeURL.appendingPathComponent("Library/Application Support/SNOOPY/Weather", isDirectory: true)
+        return AssetPackSupport.supportDirectory.appendingPathComponent("Weather", isDirectory: true)
     }
     public static func weatherSnapshot() -> SnoopyWeatherSnapshot? {
         readCache("weather.json", legacyKey: weatherSnapshotKey)

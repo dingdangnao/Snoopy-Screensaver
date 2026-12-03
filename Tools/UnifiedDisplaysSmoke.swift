@@ -18,7 +18,7 @@ enum UnifiedDisplaysSmoke {
               let bundle = Bundle(path: CommandLine.arguments[1]) else {
             throw failure("usage: SNOOPY_PREFERENCES_SUITE=<isolated-suite> "
                 + "SNOOPY_RUNTIME_ROOT=<isolated-directory> SNOOPY_DISABLE_COMPANION=1 "
-                + "UnifiedDisplaysSmoke /path/to/SNOOPY.saver /path/to/output-directory")
+                + "UnifiedDisplaysSmoke /path/to/Snoopy.saver /path/to/output-directory")
         }
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
@@ -69,7 +69,7 @@ enum UnifiedDisplaysSmoke {
 
         func run() throws {
             setUnified(true)
-            try addView(size: NSSize(width: 640, height: 360), title: "SNOOPY · Display 1")
+            try addView(size: NSSize(width: 640, height: 360), title: "Snoopy · Display 1")
             views[0].startAnimation()
             try wait("initial-active") { values in
                 self.isPlaying(values[0]) && self.string(values[0], "idleSceneID").isEmpty
@@ -77,7 +77,7 @@ enum UnifiedDisplaysSmoke {
                     && !self.string(values[0], "displaySyncRevision").isEmpty
             }
 
-            try addView(size: NSSize(width: 480, height: 360), title: "SNOOPY · Display 2")
+            try addView(size: NSSize(width: 480, height: 360), title: "Snoopy · Display 2")
             views[1].startAnimation()
             try wait("late-join-active") { self.matching($0) && self.string($0[0], "idleSceneID").isEmpty }
             try capture("01-active")

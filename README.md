@@ -1,7 +1,7 @@
 <p align="center">
   <img
     src="https://cloud.dingdangnao.com/260712/d2ea199a-1322-4921-9015-829fb8c594d2.png"
-    alt="Snoopy Screensaver Preview"
+    alt="SNOOPY Screensaver Preview"
     width="600"
   />
 </p>
@@ -11,9 +11,11 @@
   <a href="./README_zh-CN.md">简体中文</a>
 </p>
 
-# Snoopy Screensaver for macOS
+# SNOOPY Screensaver for macOS
 
 A macOS adaptation of the Snoopy screen saver from Apple TV, with an optional live desktop wallpaper and weather-aware scenes.
+
+**2.0 Beta** adds a settings app, a live desktop wallpaper, weather and location settings, and the sound of the tvOS 27.3 Beta 3 assets.
 
 > This is an unofficial project and is not affiliated with Apple, Peanuts Worldwide, or any other relevant rights holders.
 
@@ -32,6 +34,8 @@ Requires macOS 14 or later (Apple Silicon or Intel).
    * [Baidu Netdisk](https://pan.baidu.com/s/1sfme9oQ2ruLxBNSkK5SFOg), passcode: `53cm`
 3. Put the assets in `~/Library/Application Support/SNOOPY/AssetPack/` so that it contains `asset-index.json` (also in this repository's `Resources/`) and `SnoopyAssets/`. SNOOPY settings open after installation and offer an **Open Folder** button until the pack is found.
 
+Sound comes from the two bundles added in tvOS 27.3, `BDL_000_CORE_4K_v22` and `BDL_Build_OnDevice_4K_v19` (about 1.1 GB); put them next to the existing `idlechara_bundle*` folders in `SnoopyAssets/`. The `asset-index.json` in this repository covers both generations: the older bundles alone play silently as before, with both installed the newer copy of a scene (the one with sound) is used, and the two new bundles also work as a pack on their own.
+
 The installer contains only the program and installs for the current user. Updates keep your assets and settings; a legacy `Snoopy.saver` larger than 7 GB has its embedded assets migrated automatically. Replaced programs and asset packs are kept in `~/Library/Application Support/SNOOPY/Backups/`.
 
 ```text
@@ -46,11 +50,13 @@ The asset links are provided solely for compatibility testing and technical rese
 
 Open settings from `SNOOPY.app`, Spotlight, the menu bar icon, or the screen saver options.
 
-* **Desktop wallpaper** – plays the scenes behind your desktop icons; pauses during sleep, while the screen saver runs, or when the desktop is fully covered.
+* **Live Wallpaper** – turn it on in settings or from the menu bar to play the scenes behind your desktop icons; **Next Scene** in the menu moves on through the authored transition. It pauses during sleep, while the screen saver runs, or when the desktop is fully covered.
 * **Unified Displays** – plays the same scene on every display (off by default).
-* **Weather** – Open-Meteo (no key), Caiyun (Token), QWeather (API Key + API Host) or OpenWeather (API Key). Credentials are stored in Keychain; refresh every 1, 3, 5, 8 or 12 hours; use the system location or a city name.
+* **Sound** – supports the tvOS 27.3 Beta 3 assets with sound. Apple has added sound to only part of the material so far: 10 of the scene movies, plus character animations, transitions and visitors; everything else plays silently as before. Idle scenes also get an ambient bed chosen by location (backyard or woodland), season, and day or night. On for the screen saver and off for the wallpaper by default, with adjustable volume; only one display is heard.
+* **Weather** – set a weather service and a location, and rain, snow, wind and other scenes follow the weather outside. Open-Meteo (no key), Caiyun (Token), QWeather (API Key + API Host) or OpenWeather (API Key). Credentials are stored in Keychain; refresh every 1, 3, 5, 8 or 12 hours; use the system location or a city name.
 * **Menu bar icon** – shows location, weather and last update, and starts or stops the wallpaper. With the icon hidden and the wallpaper off, the app quits by itself when idle.
 * **Launch at Login** – off by default.
+* **Languages** – English, 日本語, 한국어, 简体中文 and 繁體中文, following the macOS language; other languages use English.
 
 ## Build from Source
 

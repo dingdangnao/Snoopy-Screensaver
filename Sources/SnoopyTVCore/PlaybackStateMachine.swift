@@ -395,3 +395,34 @@ public struct SceneTransitionSelection: Codable, Sendable, Equatable {
         (hideParametersID ?? "none") + "|" + (revealParametersID ?? "none")
     }
 }
+
+/// One clip pass of a character timeline that plays as a single item.
+public enum PhasedPieceRole: Sendable, Equatable {
+    /// Authored once; the timeline cannot stop before it.
+    case authored
+    /// A base-pose pass. Snoopy is at rest, so the timeline may stop here.
+    case rest
+    /// A further pass of an action's Loop; that action's Outro may take its place.
+    case repeatedLoop(assetID: String)
+}
+
+public enum PhasedTimeline {
+    /// Where a playing timeline may stop ahead of its authored length: in
+    /// front of the first droppable piece that starts at or after `time`.
+    /// `outroAssetID` names the action whose Outro must still follow. Nil
+    /// lets the timeline run to its end.
+    public static func earlyEnd(
+        roles: [PhasedPieceRole], ends: [TimeInterval], notBefore time: TimeInterval
+    ) -> (pieceCount: Int, outroAssetID: String?)? {
+        guard roles.count == ends.count else { return nil }
+        for index in roles.indices.dropFirst() where ends[index - 1] >= time {
+            switch roles[index] {
+            case .authored: continue
+            case .rest:
+                if roles[index...].allSatisfy({ $0 == .rest }) { return (index, nil) }
+            case .repeatedLoop(let assetID): return (index, assetID)
+            }
+        }
+        return nil
+    }
+}

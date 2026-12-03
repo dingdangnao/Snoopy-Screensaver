@@ -1,0 +1,233 @@
+/* SNOOPY — Localizable.strings (ko)
+   Keys are the Simplified Chinese source texts used in the code. */
+
+
+/* ---- Product name. "SNOOPY" is always written in capitals. ---- */
+
+/* Title of the settings window and of the hand-off sheet */
+"SNOOPY 设置" = "SNOOPY 설정";
+/* Menu item and red button in the settings footer */
+"退出 SNOOPY" = "SNOOPY 종료";
+
+/* ---- Settings window: buttons ---- */
+
+"保存" = "저장";
+"取消" = "취소";
+/* Hand-off sheet shown by the screen saver host */
+"关闭" = "닫기";
+/* Hand-off sheet: opens the settings window of the SNOOPY app */
+"打开设置" = "설정 열기";
+
+/* ---- Settings window: Display & Sound section ---- */
+
+/* Section title */
+"显示与声音" = "디스플레이 및 사운드";
+/* Checkbox */
+"显示菜单栏图标" = "메뉴 막대에서 아이콘 보기";
+/* Checkbox: plays the scenes as the desktop wallpaper */
+"动态桌面" = "라이브 배경화면";
+/* Checkbox: every display plays the same scene at the same time */
+"统一显示器" = "모든 디스플레이 동기화";
+/* Checkbox and menu item */
+"开机启动" = "로그인 시 열기";
+/* Button and menu item: opens System Settings > General > Login Items */
+"登录项设置…" = "로그인 항목 설정…";
+/* Checkbox. Shares one row with the next checkbox and the volume slider: keep it short */
+"屏保声音" = "화면 보호기 사운드";
+/* Checkbox. Shares one row with the previous checkbox and the volume slider: keep it short */
+"动态桌面声音" = "배경화면 사운드";
+/* Accessibility label of the volume slider and its speaker icon */
+"音量" = "음량";
+
+/* ---- Settings window: Weather section ---- */
+
+/* Section title */
+"天气" = "날씨";
+/* Checkbox: the scenes follow the local weather */
+"天气联动" = "날씨 연동";
+/* Row title of the provider pop-up */
+"天气平台" = "날씨 서비스";
+/* Weather provider (brand name) */
+"彩云天气" = "Caiyun Weather";
+/* Weather provider (brand name) */
+"和风天气" = "QWeather";
+/* Row title and placeholder of the credential field */
+"API Key" = "API 키";
+/* Row title and placeholder of the credential field for Caiyun Weather */
+"Token" = "토큰";
+/* Row title; the term used by the QWeather console */
+"API Host" = "API 호스트";
+/* Placeholder of the credential field when a key is stored */
+"已保存" = "저장됨";
+/* Row title of the interval pop-up */
+"更新频率" = "업데이트 주기";
+/* Interval pop-up item */
+"1 小时" = "1시간";
+/* Interval pop-up item; the number is 3, 5, 8 or 12 */
+"%ld 小时" = "%ld시간";
+/* Checkbox */
+"跟随系统位置" = "현재 위치 사용";
+/* Button: asks the system for the current location */
+"获取位置" = "위치 가져오기";
+/* Row title and placeholder of the city field */
+"城市" = "도시";
+/* %@ is the name of the place used for the weather */
+"所在地 · %@" = "위치 · %@";
+"所在地 · 未设置" = "위치 · 설정 안 됨";
+/* Button */
+"更新天气" = "날씨 업데이트";
+/* Status line */
+"正在定位…" = "위치 확인 중…";
+/* Status line */
+"开机启动设置失败" = "‘로그인 시 열기’을 변경할 수 없습니다";
+
+/* ---- Settings window: missing asset pack ---- */
+
+/* Shown above the folder path */
+"请将素材包放入到目录中" = "에셋 팩을 이 폴더에 넣어 주십시오";
+/* Button */
+"打开目录" = "폴더 열기";
+
+/* ---- Screen saver: missing asset pack ---- */
+
+/* %@ is a folder path. The first line is emphasized; keep the path after the line break */
+"请将 SNOOPY 素材包放置到\n%@ 中。" = "SNOOPY 에셋 팩을 다음 위치에 넣어 주십시오\n%@";
+
+/* ---- Menu bar menu ---- */
+
+"位置：%@" = "위치: %@";
+/* Shown after "Location:" when no location is known */
+"未获取位置" = "알 수 없음";
+"天气：%@" = "날씨: %@";
+/* Shown after "Weather:" when no weather is known */
+"暂无天气" = "데이터 없음";
+/* Separator between weather conditions */
+"、" = ", ";
+/* %@ is a date and time */
+"最后更新：%@" = "마지막 업데이트: %@";
+/* Shown after "Last Updated:" */
+"未更新" = "없음";
+/* %@ is a weather status line that reports a problem */
+"更新状态：%@" = "상태: %@";
+/* Turns the live wallpaper on */
+"开始 SNOOPY 壁纸" = "SNOOPY 배경화면 시작";
+/* Turns the live wallpaper off */
+"停止 SNOOPY 壁纸" = "SNOOPY 배경화면 중지";
+/* Skips to the next scene */
+"下一个场景" = "다음 장면";
+/* Disabled menu item */
+"壁纸加载失败" = "배경화면을 불러올 수 없습니다";
+"设置…" = "설정…";
+
+/* ---- Standard Edit menu ---- */
+
+"编辑" = "편집";
+"撤销" = "실행 취소";
+"剪切" = "오려두기";
+"复制" = "복사하기";
+"粘贴" = "붙여넣기";
+"全选" = "전체 선택";
+
+/* ---- Alerts ---- */
+
+/* Alert and status line */
+"无法更改开机启动" = "‘로그인 시 열기’을 변경할 수 없습니다";
+"设置不可用" = "설정을 열 수 없습니다";
+"确定" = "확인";
+/* Launch at Login needs the app in the Applications folder */
+"请先安装 SNOOPY" = "먼저 SNOOPY를 설치하십시오";
+"开机启动选项无效" = "‘로그인 시 열기’ 옵션이 유효하지 않습니다";
+
+/* ---- Weather conditions ---- */
+
+"晴" = "맑음";
+"多云" = "흐림";
+"雨" = "비";
+"雪" = "눈";
+"冻雨" = "어는 비";
+"雷暴" = "뇌우";
+"雾" = "안개";
+"大风" = "강풍";
+
+/* ---- Weather status lines. They share a row with the Update Weather button: keep them short. ---- */
+
+"尚未更新" = "아직 업데이트되지 않음";
+"已关闭" = "끔";
+"正在更新…" = "업데이트 중…";
+"正在定位并更新…" = "위치 확인 및 업데이트 중…";
+/* Follows the provider name: "QWeather · Updating" */
+"更新中" = "업데이트 중";
+/* Followed by the time: "Updated · 10:00" */
+"已更新" = "업데이트됨";
+/* Follows the time: "Updated · 10:00 · Last known location" */
+"缓存位置" = "마지막 위치";
+"更新已取消" = "업데이트 취소됨";
+"位置已更新" = "위치 업데이트됨";
+"使用缓存位置" = "마지막 위치 사용";
+
+/* ---- Location errors. Shown after the provider name: "QWeather · Location Services is off". ---- */
+
+"系统定位已关闭" = "위치 서비스가 꺼져 있습니다";
+"未获得定位权限" = "위치 접근이 허용되지 않았습니다";
+/* Names the Get Location button */
+"请先获取系统位置" = "먼저 ‘위치 가져오기’를 클릭하십시오";
+"定位超时" = "위치 확인 시간이 초과되었습니다";
+"定位暂不可用" = "위치를 일시적으로 확인할 수 없습니다";
+"定位失败，使用缓存位置" = "위치를 확인할 수 없어 마지막 위치를 사용합니다";
+"请设置所在地" = "위치를 설정하십시오";
+
+/* ---- Weather errors. Shown after the provider name. ---- */
+
+"请填写城市" = "도시를 입력하십시오";
+"未找到所在地" = "위치를 찾을 수 없습니다";
+"天气数据不可用" = "날씨 데이터를 사용할 수 없습니다";
+"请填写 API Key" = "API 키를 입력하십시오";
+"请填写和风 API Host" = "QWeather API 호스트를 입력하십시오";
+"API Key 或接口权限不可用" = "API 키가 유효하지 않거나 권한이 없습니다";
+"请在设置中重新保存 API Key" = "설정에서 API 키를 다시 저장하십시오";
+"钥匙串保存失败" = "키체인에 저장할 수 없습니다";
+/* A request error and its HTTP status code */
+"%@（HTTP %@）" = "%1$@(HTTP %2$@)";
+"请求额度已用完" = "요청 한도를 초과했습니다";
+"API 凭据无效" = "API 인증 정보가 유효하지 않습니다";
+"天气接口权限不可用" = "이 API에 대한 권한이 없습니다";
+"和风 API Host 不匹配" = "QWeather API 호스트가 일치하지 않습니다";
+"天气账户余额不足" = "계정 잔액이 부족합니다";
+"天气请求参数不可用" = "요청이 유효하지 않습니다";
+"天气接口不存在" = "API를 찾을 수 없습니다";
+"天气服务暂不可用" = "서비스를 일시적으로 사용할 수 없습니다";
+"天气请求超时" = "요청 시간이 초과되었습니다";
+"天气域名解析失败" = "서버를 찾을 수 없습니다";
+"天气服务安全连接失败" = "안전하게 연결할 수 없습니다";
+"网络未连接" = "인터넷 연결 없음";
+"天气服务连接失败" = "서비스에 연결할 수 없습니다";
+"网络连接不可用" = "네트워크를 사용할 수 없습니다";
+
+/* ---- API key storage errors (settings status line) ---- */
+
+"API Key 保存失败" = "API 키를 저장할 수 없습니다";
+"API Key 保存后无法读取，请重试" = "저장한 API 키를 읽을 수 없습니다. 다시 시도하십시오.";
+"无法检查 API Key" = "API 키를 확인할 수 없습니다";
+/* The companion app that stores the key could not be found */
+"控制程序不可用" = "SNOOPY 앱을 사용할 수 없습니다";
+
+/* ---- Asset pack errors and installer output ---- */
+
+/* %@ is a folder path */
+"素材包已就绪：%@" = "에셋 팩 준비 완료: %@";
+/* %@ is a folder path */
+"尚未安装素材包：%@" = "에셋 팩이 설치되지 않음: %@";
+/* %@ is an error description */
+"素材迁移失败：%@" = "에셋 마이그레이션 실패: %@";
+"未找到完整素材包" = "완전한 에셋 팩을 찾을 수 없습니다";
+/* %@ is a file name */
+"素材文件缺失或无效：%@" = "에셋 파일이 없거나 유효하지 않음: %@";
+"素材包正在安装" = "에셋 팩 설치 중";
+/* %ld is a system error number */
+"素材包替换失败（%ld）" = "에셋 팩을 교체할 수 없습니다(%ld)";
+"不支持的素材索引版本：%ld" = "지원되지 않는 에셋 인덱스 버전: %ld";
+/* %@ is a file path */
+"未找到素材索引：%@" = "에셋 인덱스를 찾을 수 없음: %@";
+/* %@ is a file path */
+"素材索引中的路径无效：%@" = "에셋 인덱스의 경로가 유효하지 않음: %@";
+"未找到可播放的素材" = "재생 가능한 에셋을 찾을 수 없습니다";

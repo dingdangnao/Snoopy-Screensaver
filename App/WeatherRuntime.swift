@@ -161,10 +161,10 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
         super.init(); manager.delegate = self; manager.desiredAccuracy = kCLLocationAccuracyKilometer
     }
     func request(interactive: Bool) async throws -> SnoopyWeatherLocation {
-        guard locationServicesEnabled() else { throw SnoopyWeatherError.service("系统定位已关闭") }
+        guard locationServicesEnabled() else { throw SnoopyWeatherError.service(LM("系统定位已关闭")) }
         let status = manager.authorizationStatus
-        if status == .denied || status == .restricted { throw SnoopyWeatherError.service("未获得定位权限") }
-        if status == .notDetermined && !interactive { throw SnoopyWeatherError.service("请先获取系统位置") }
+        if status == .denied || status == .restricted { throw SnoopyWeatherError.service(LM("未获得定位权限")) }
+        if status == .notDetermined && !interactive { throw SnoopyWeatherError.service(LM("请先获取系统位置")) }
         return try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { continuation in
                 self.continuation = continuation
@@ -173,7 +173,7 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
                     guard !Task.isCancelled else { return }
                     guard let self else { return }
                     if let fallback = self.locatedFallback { self.finish(.success(fallback)) }
-                    else { self.finish(.failure(SnoopyWeatherError.service("定位超时"))) }
+                    else { self.finish(.failure(SnoopyWeatherError.service(LM("定位超时")))) }
                 }
                 if status == .notDetermined { manager.requestWhenInUseAuthorization() }
                 else { requestOnce() }
@@ -187,7 +187,7 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse: requestOnce()
-        case .denied, .restricted: finish(.failure(SnoopyWeatherError.service("未获得定位权限")))
+        case .denied, .restricted: finish(.failure(SnoopyWeatherError.service(LM("未获得定位权限"))))
         default: break
         }
     }
@@ -249,9 +249,9 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
             return
         }
         if locationError.domain == kCLErrorDomain, locationError.code == CLError.denied.rawValue {
-            finish(.failure(SnoopyWeatherError.service("未获得定位权限"))); return
+            finish(.failure(SnoopyWeatherError.service(LM("未获得定位权限")))); return
         }
-        finish(.failure(SnoopyWeatherError.service("定位暂不可用")))
+        finish(.failure(SnoopyWeatherError.service(LM("定位暂不可用"))))
     }
     private func finish(_ result: Result<SnoopyWeatherLocation, Error>) {
         guard let continuation else { return }
@@ -303,9 +303,9 @@ final class WeatherRuntime {
         guard workspaceObservers.isEmpty else { return }
         // Older builds permanently suspended automatic updates after any
         // Keychain access failure, including a temporarily locked login keychain.
-        let accessFailure = SnoopyPreferences.weatherProvider.title + " · "
-            + SnoopyWeatherError.credentialAccess(status: 0).localizedDescription
-        if suspendedConfiguration != nil, SnoopyPreferences.weatherStatus == accessFailure {
+        let accessFailure = SnoopyWeatherStatus.failed(
+            SnoopyPreferences.weatherProvider, SnoopyWeatherError.credentialAccess(status: 0).localizedMessage)
+        if suspendedConfiguration != nil, SnoopyPreferences.weatherStatusMessage.source == accessFailure.source {
             suspendedConfiguration = nil; nextRetry = .distantPast
             SnoopyPreferences.defaults.removeObject(forKey: "SnoopyWeatherSuspendedConfiguration")
             SnoopyPreferences.defaults.removeObject(forKey: "SnoopyWeatherRetryAfter")
@@ -352,7 +352,8 @@ final class WeatherRuntime {
         // An explicit refresh saves the user's current settings first, then
         // obtains a current system position. A manual city must stay manual.
         SnoopyPreferences.defaults.synchronize()
-        SnoopyPreferences.weatherStatus = SnoopyPreferences.weatherAutoLocation ? "正在定位并更新…" : "正在更新…"
+        SnoopyPreferences.weatherStatusMessage = SnoopyPreferences.weatherAutoLocation
+            ? SnoopyWeatherStatus.locatingAndUpdating : SnoopyWeatherStatus.updating
         SnoopyPreferences.defaults.synchronize()
         onUpdate?()
         refresh(force: true, interactiveLocation: SnoopyPreferences.weatherAutoLocation)
@@ -403,7 +404,7 @@ final class WeatherRuntime {
                 self.onUpdate?()
             }
             do {
-                SnoopyPreferences.weatherStatus = "\(provider.title) · 更新中"
+                SnoopyPreferences.weatherStatusMessage = SnoopyWeatherStatus.refreshing(provider)
                 self.onUpdate?()
                 // Missing or inaccessible credentials should fail immediately,
                 // without first spending up to 20 seconds on positioning.
@@ -413,7 +414,7 @@ final class WeatherRuntime {
                     if provider == .qweather { _ = try SnoopyWeatherClient.normalizedQWeatherHost(SnoopyPreferences.qweatherHost) }
                 }
                 var location = SnoopyPreferences.weatherLocation()
-                var locationWarning: String?
+                var locationWarning: SnoopyLocalizedMessage?
                 if interactiveLocation || (SnoopyPreferences.weatherAutoLocation && location?.isRecentSystemLocation() != true) {
                     do {
                         location = try await self.locationRequest(interactiveLocation)
@@ -422,7 +423,7 @@ final class WeatherRuntime {
                     } catch is CancellationError { throw CancellationError() }
                     catch {
                         guard configuration == SnoopyPreferences.weatherConfigurationIdentifier else { throw CancellationError() }
-                        locationWarning = location == nil ? error.localizedDescription : "定位失败，使用缓存位置"
+                        locationWarning = location == nil ? .describing(error) : LM("定位失败，使用缓存位置")
                     }
                 } else if !SnoopyPreferences.weatherAutoLocation {
                     let city = SnoopyPreferences.defaults.string(forKey: SnoopyPreferences.cityNameKey) ?? ""
@@ -436,9 +437,10 @@ final class WeatherRuntime {
                 }
                 try Task.checkCancellation()
                 requestConfiguration = SnoopyPreferences.weatherConfigurationIdentifier
-                guard let location else { throw SnoopyWeatherError.service(locationWarning ?? "请设置所在地") }
+                guard let location else { throw SnoopyWeatherError.service(locationWarning ?? LM("请设置所在地")) }
                 if !SnoopyPreferences.weatherEnabled {
-                    SnoopyPreferences.weatherStatus = locationWarning == nil ? "位置已更新" : "使用缓存位置"
+                    SnoopyPreferences.weatherStatusMessage = locationWarning == nil
+                        ? SnoopyWeatherStatus.locationUpdated : SnoopyWeatherStatus.usingCachedLocation
                     return
                 }
                 let key = try credential ?? self.credentialRead(provider)
@@ -454,11 +456,11 @@ final class WeatherRuntime {
                 SnoopyPreferences.save(weatherSnapshot: snapshot)
                 self.failureCount = 0; self.nextRetry = .distantPast; self.suspendedConfiguration = nil
                 self.lastConfiguration = requestConfiguration
-                let time = DateFormatter.localizedString(from: .now, dateStyle: .none, timeStyle: .short)
-                SnoopyPreferences.weatherStatus = "已更新 · \(time)" + (locationWarning == nil ? "" : " · 缓存位置")
+                SnoopyPreferences.weatherStatusMessage = SnoopyWeatherStatus.updated(at: .now, cachedLocation: locationWarning != nil)
             } catch is CancellationError {
                 if self.pendingRefresh == nil, requestConfiguration == SnoopyPreferences.weatherConfigurationIdentifier {
-                    SnoopyPreferences.weatherStatus = SnoopyPreferences.weatherEnabled ? "更新已取消" : "已关闭"
+                    SnoopyPreferences.weatherStatusMessage = SnoopyPreferences.weatherEnabled
+                        ? SnoopyWeatherStatus.cancelled : SnoopyWeatherStatus.off
                 }
             }
             catch {
@@ -470,7 +472,7 @@ final class WeatherRuntime {
                     else if case .rateLimited = error { self.nextRetry = .now.addingTimeInterval(error.retryDelay * self.retryDelayScale) }
                     else { self.nextRetry = .now.addingTimeInterval(min(3600, error.retryDelay * pow(2, Double(min(self.failureCount - 1, 3)))) * self.retryDelayScale) }
                 } else { self.nextRetry = .now.addingTimeInterval(300 * self.retryDelayScale) }
-                SnoopyPreferences.weatherStatus = "\(provider.title) · \(error.localizedDescription)"
+                SnoopyPreferences.weatherStatusMessage = SnoopyWeatherStatus.failed(provider, .describing(error))
             }
             SnoopyPreferences.defaults.set(self.nextRetry, forKey: "SnoopyWeatherRetryAfter")
             SnoopyPreferences.defaults.set(self.suspendedConfiguration, forKey: "SnoopyWeatherSuspendedConfiguration")

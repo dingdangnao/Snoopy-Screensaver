@@ -1,23 +1,24 @@
 import Foundation
 
-public enum SnoopyWeatherError: LocalizedError {
+public enum SnoopyWeatherError: LocalizedError, SnoopyLocalizedMessageConvertible {
     case invalidCity, locationNotFound, invalidResponse, missingKey, invalidHost, authorization
     case credentialAccess(status: Int32), credentialSave(status: Int32)
     case requestRejected(status: Int, reason: SnoopyWeatherRequestFailure)
     case rateLimited(retryAfter: TimeInterval?)
-    case service(String)
-    public var errorDescription: String? {
+    case service(SnoopyLocalizedMessage)
+    public var errorDescription: String? { localizedMessage.localized }
+    public var localizedMessage: SnoopyLocalizedMessage {
         switch self {
-        case .invalidCity: return "请填写城市"
-        case .locationNotFound: return "未找到所在地"
-        case .invalidResponse: return "天气数据不可用"
-        case .missingKey: return "请填写 API Key"
-        case .invalidHost: return "请填写和风 API Host"
-        case .authorization: return "API Key 或接口权限不可用"
-        case .credentialAccess: return "请在设置中重新保存 API Key"
-        case .credentialSave: return "钥匙串保存失败"
-        case .requestRejected(let status, let reason): return "\(reason.message)（HTTP \(status)）"
-        case .rateLimited: return "请求额度已用完"
+        case .invalidCity: return LM("请填写城市")
+        case .locationNotFound: return LM("未找到所在地")
+        case .invalidResponse: return LM("天气数据不可用")
+        case .missingKey: return LM("请填写 API Key")
+        case .invalidHost: return LM("请填写和风 API Host")
+        case .authorization: return LM("API Key 或接口权限不可用")
+        case .credentialAccess: return LM("请在设置中重新保存 API Key")
+        case .credentialSave: return LM("钥匙串保存失败")
+        case .requestRejected(let status, let reason): return LM("%@（HTTP %@）", .message(reason.message), .text(String(status)))
+        case .rateLimited: return LM("请求额度已用完")
         case .service(let message): return message
         }
     }
@@ -43,16 +44,48 @@ public enum SnoopyWeatherError: LocalizedError {
 /// These messages are owned by the app; provider response text is never shown.
 public enum SnoopyWeatherRequestFailure: Sendable {
     case authentication, permission, host, credit, parameters, endpoint, unavailable
-    var message: String {
+    var message: SnoopyLocalizedMessage {
         switch self {
-        case .authentication: return "API 凭据无效"
-        case .permission: return "天气接口权限不可用"
-        case .host: return "和风 API Host 不匹配"
-        case .credit: return "天气账户余额不足"
-        case .parameters: return "天气请求参数不可用"
-        case .endpoint: return "天气接口不存在"
-        case .unavailable: return "天气服务暂不可用"
+        case .authentication: return LM("API 凭据无效")
+        case .permission: return LM("天气接口权限不可用")
+        case .host: return LM("和风 API Host 不匹配")
+        case .credit: return LM("天气账户余额不足")
+        case .parameters: return LM("天气请求参数不可用")
+        case .endpoint: return LM("天气接口不存在")
+        case .unavailable: return LM("天气服务暂不可用")
         }
+    }
+}
+
+/// The status lines the companion saves for the settings window and the menu.
+public enum SnoopyWeatherStatus {
+    public static let notUpdated = LM("尚未更新")
+    public static let off = LM("已关闭")
+    public static let updating = LM("正在更新…")
+    public static let locatingAndUpdating = LM("正在定位并更新…")
+    public static let cancelled = LM("更新已取消")
+    public static let locationUpdated = LM("位置已更新")
+    public static let usingCachedLocation = LM("使用缓存位置")
+    private static let updated = LM("已更新")
+    private static let inProgress = LM("更新中")
+
+    public static func refreshing(_ provider: SnoopyWeatherProvider) -> SnoopyLocalizedMessage {
+        .joined([provider.titleMessage, inProgress])
+    }
+    public static func updated(at date: Date, cachedLocation: Bool) -> SnoopyLocalizedMessage {
+        .joined([updated, .time(date)] + (cachedLocation ? [LM("缓存位置")] : []))
+    }
+    public static func failed(_ provider: SnoopyWeatherProvider, _ reason: SnoopyLocalizedMessage) -> SnoopyLocalizedMessage {
+        .joined([provider.titleMessage, reason])
+    }
+    /// Whether the status is a failure the menu should show, rather than
+    /// progress, success or weather being off. Statuses saved by older
+    /// versions have the same source text and are recognized as well.
+    public static func reportsProblem(_ status: SnoopyLocalizedMessage) -> Bool {
+        let text = status.source
+        return !text.hasPrefix(updated.key)
+            && ![notUpdated, off, updating, locatingAndUpdating].contains { $0.key == text }
+            && !text.hasSuffix(SnoopyLocalizedMessage.statusSeparator + inProgress.key)
     }
 }
 
@@ -218,18 +251,18 @@ public struct SnoopyWeatherClient: Sendable {
                 // URLs. Only use the system error code to select owned text.
                 switch error.code {
                 case .cancelled: throw CancellationError()
-                case .timedOut: throw SnoopyWeatherError.service("天气请求超时")
-                case .cannotFindHost, .dnsLookupFailed: throw SnoopyWeatherError.service("天气域名解析失败")
+                case .timedOut: throw SnoopyWeatherError.service(LM("天气请求超时"))
+                case .cannotFindHost, .dnsLookupFailed: throw SnoopyWeatherError.service(LM("天气域名解析失败"))
                 case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
                      .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
                      .clientCertificateRejected, .clientCertificateRequired:
-                    throw SnoopyWeatherError.service("天气服务安全连接失败")
-                case .notConnectedToInternet: throw SnoopyWeatherError.service("网络未连接")
-                case .cannotConnectToHost, .networkConnectionLost: throw SnoopyWeatherError.service("天气服务连接失败")
+                    throw SnoopyWeatherError.service(LM("天气服务安全连接失败"))
+                case .notConnectedToInternet: throw SnoopyWeatherError.service(LM("网络未连接"))
+                case .cannotConnectToHost, .networkConnectionLost: throw SnoopyWeatherError.service(LM("天气服务连接失败"))
                 default: break
                 }
             }
-            throw SnoopyWeatherError.service("网络连接不可用")
+            throw SnoopyWeatherError.service(LM("网络连接不可用"))
         }
     }
 
@@ -358,7 +391,7 @@ public struct SnoopyWeatherClient: Sendable {
         guard !conditions.isEmpty else { throw SnoopyWeatherError.invalidResponse }
         let hours = SnoopyPreferences.refreshHourChoices.contains(refreshHours) ? refreshHours : 1
         return SnoopyWeatherSnapshot(conditions: conditions, observedAt: observed, expiresAt: now.addingTimeInterval(Double(hours) * 3600),
-                                     sunrise: sunrise, sunset: sunset, source: provider.title, locationName: location.name,
+                                     sunrise: sunrise, sunset: sunset, source: provider.titleMessage.source, locationName: location.name,
                                      fetchedAt: now, provider: provider, locationIdentifier: location.identifier,
                                      todayForecast: periods.sorted { $0.startsAt < $1.startsAt }, configurationIdentifier: configurationIdentifier)
     }

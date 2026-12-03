@@ -1,0 +1,233 @@
+/* SNOOPY — Localizable.strings (en)
+   Keys are the Simplified Chinese source texts used in the code. */
+
+
+/* ---- Product name. "SNOOPY" is always written in capitals. ---- */
+
+/* Title of the settings window and of the hand-off sheet */
+"SNOOPY 设置" = "SNOOPY Settings";
+/* Menu item and red button in the settings footer */
+"退出 SNOOPY" = "Quit SNOOPY";
+
+/* ---- Settings window: buttons ---- */
+
+"保存" = "Save";
+"取消" = "Cancel";
+/* Hand-off sheet shown by the screen saver host */
+"关闭" = "Close";
+/* Hand-off sheet: opens the settings window of the SNOOPY app */
+"打开设置" = "Open Settings";
+
+/* ---- Settings window: Display & Sound section ---- */
+
+/* Section title */
+"显示与声音" = "Display & Sound";
+/* Checkbox */
+"显示菜单栏图标" = "Show Menu Bar Icon";
+/* Checkbox: plays the scenes as the desktop wallpaper */
+"动态桌面" = "Live Wallpaper";
+/* Checkbox: every display plays the same scene at the same time */
+"统一显示器" = "Unified Displays";
+/* Checkbox and menu item */
+"开机启动" = "Launch at Login";
+/* Button and menu item: opens System Settings > General > Login Items */
+"登录项设置…" = "Login Items Settings…";
+/* Checkbox. Shares one row with the next checkbox and the volume slider: keep it short */
+"屏保声音" = "Saver Sound";
+/* Checkbox. Shares one row with the previous checkbox and the volume slider: keep it short */
+"动态桌面声音" = "Wallpaper Sound";
+/* Accessibility label of the volume slider and its speaker icon */
+"音量" = "Volume";
+
+/* ---- Settings window: Weather section ---- */
+
+/* Section title */
+"天气" = "Weather";
+/* Checkbox: the scenes follow the local weather */
+"天气联动" = "Match Local Weather";
+/* Row title of the provider pop-up */
+"天气平台" = "Weather Service";
+/* Weather provider (brand name) */
+"彩云天气" = "Caiyun Weather";
+/* Weather provider (brand name) */
+"和风天气" = "QWeather";
+/* Row title and placeholder of the credential field */
+"API Key" = "API Key";
+/* Row title and placeholder of the credential field for Caiyun Weather */
+"Token" = "Token";
+/* Row title; the term used by the QWeather console */
+"API Host" = "API Host";
+/* Placeholder of the credential field when a key is stored */
+"已保存" = "Saved";
+/* Row title of the interval pop-up */
+"更新频率" = "Update Every";
+/* Interval pop-up item */
+"1 小时" = "1 hour";
+/* Interval pop-up item; the number is 3, 5, 8 or 12 */
+"%ld 小时" = "%ld hours";
+/* Checkbox */
+"跟随系统位置" = "Use Current Location";
+/* Button: asks the system for the current location */
+"获取位置" = "Get Location";
+/* Row title and placeholder of the city field */
+"城市" = "City";
+/* %@ is the name of the place used for the weather */
+"所在地 · %@" = "Location · %@";
+"所在地 · 未设置" = "Location · Not set";
+/* Button */
+"更新天气" = "Update Weather";
+/* Status line */
+"正在定位…" = "Locating…";
+/* Status line */
+"开机启动设置失败" = "Couldn’t change Launch at Login";
+
+/* ---- Settings window: missing asset pack ---- */
+
+/* Shown above the folder path */
+"请将素材包放入到目录中" = "Place the asset pack in this folder";
+/* Button */
+"打开目录" = "Open Folder";
+
+/* ---- Screen saver: missing asset pack ---- */
+
+/* %@ is a folder path. The first line is emphasized; keep the path after the line break */
+"请将 SNOOPY 素材包放置到\n%@ 中。" = "Place the SNOOPY asset pack in\n%@";
+
+/* ---- Menu bar menu ---- */
+
+"位置：%@" = "Location: %@";
+/* Shown after "Location:" when no location is known */
+"未获取位置" = "Unknown";
+"天气：%@" = "Weather: %@";
+/* Shown after "Weather:" when no weather is known */
+"暂无天气" = "No Data";
+/* Separator between weather conditions */
+"、" = ", ";
+/* %@ is a date and time */
+"最后更新：%@" = "Last Updated: %@";
+/* Shown after "Last Updated:" */
+"未更新" = "Never";
+/* %@ is a weather status line that reports a problem */
+"更新状态：%@" = "Status: %@";
+/* Turns the live wallpaper on */
+"开始 SNOOPY 壁纸" = "Start SNOOPY Wallpaper";
+/* Turns the live wallpaper off */
+"停止 SNOOPY 壁纸" = "Stop SNOOPY Wallpaper";
+/* Skips to the next scene */
+"下一个场景" = "Next Scene";
+/* Disabled menu item */
+"壁纸加载失败" = "Couldn’t load the wallpaper";
+"设置…" = "Settings…";
+
+/* ---- Standard Edit menu ---- */
+
+"编辑" = "Edit";
+"撤销" = "Undo";
+"剪切" = "Cut";
+"复制" = "Copy";
+"粘贴" = "Paste";
+"全选" = "Select All";
+
+/* ---- Alerts ---- */
+
+/* Alert and status line */
+"无法更改开机启动" = "Couldn’t change Launch at Login";
+"设置不可用" = "Couldn’t open Settings";
+"确定" = "OK";
+/* Launch at Login needs the app in the Applications folder */
+"请先安装 SNOOPY" = "Install SNOOPY first";
+"开机启动选项无效" = "Invalid Launch at Login option";
+
+/* ---- Weather conditions ---- */
+
+"晴" = "Clear";
+"多云" = "Cloudy";
+"雨" = "Rain";
+"雪" = "Snow";
+"冻雨" = "Freezing Rain";
+"雷暴" = "Thunderstorms";
+"雾" = "Fog";
+"大风" = "Windy";
+
+/* ---- Weather status lines. They share a row with the Update Weather button: keep them short. ---- */
+
+"尚未更新" = "Not updated yet";
+"已关闭" = "Off";
+"正在更新…" = "Updating…";
+"正在定位并更新…" = "Locating and updating…";
+/* Follows the provider name: "QWeather · Updating" */
+"更新中" = "Updating";
+/* Followed by the time: "Updated · 10:00" */
+"已更新" = "Updated";
+/* Follows the time: "Updated · 10:00 · Last known location" */
+"缓存位置" = "Last known location";
+"更新已取消" = "Update canceled";
+"位置已更新" = "Location updated";
+"使用缓存位置" = "Using last known location";
+
+/* ---- Location errors. Shown after the provider name: "QWeather · Location Services is off". ---- */
+
+"系统定位已关闭" = "Location Services is off";
+"未获得定位权限" = "Location access not allowed";
+/* Names the Get Location button */
+"请先获取系统位置" = "Click Get Location first";
+"定位超时" = "Location request timed out";
+"定位暂不可用" = "Location temporarily unavailable";
+"定位失败，使用缓存位置" = "Couldn’t get location; using last known location";
+"请设置所在地" = "Set a location";
+
+/* ---- Weather errors. Shown after the provider name. ---- */
+
+"请填写城市" = "Enter a city";
+"未找到所在地" = "Location not found";
+"天气数据不可用" = "Weather data unavailable";
+"请填写 API Key" = "Enter an API key";
+"请填写和风 API Host" = "Enter the QWeather API Host";
+"API Key 或接口权限不可用" = "API key invalid or not authorized";
+"请在设置中重新保存 API Key" = "Save the API key again in Settings";
+"钥匙串保存失败" = "Couldn’t save to Keychain";
+/* A request error and its HTTP status code */
+"%@（HTTP %@）" = "%1$@ (HTTP %2$@)";
+"请求额度已用完" = "Request quota used up";
+"API 凭据无效" = "Invalid API credentials";
+"天气接口权限不可用" = "Not authorized for this API";
+"和风 API Host 不匹配" = "QWeather API Host doesn’t match";
+"天气账户余额不足" = "Account balance too low";
+"天气请求参数不可用" = "Invalid request";
+"天气接口不存在" = "API not found";
+"天气服务暂不可用" = "Service unavailable";
+"天气请求超时" = "Request timed out";
+"天气域名解析失败" = "Couldn’t find the server";
+"天气服务安全连接失败" = "Couldn’t connect securely";
+"网络未连接" = "No internet connection";
+"天气服务连接失败" = "Couldn’t connect to the service";
+"网络连接不可用" = "Network unavailable";
+
+/* ---- API key storage errors (settings status line) ---- */
+
+"API Key 保存失败" = "Couldn’t save the API key";
+"API Key 保存后无法读取，请重试" = "Couldn’t read the saved API key. Try again.";
+"无法检查 API Key" = "Couldn’t check the API key";
+/* The companion app that stores the key could not be found */
+"控制程序不可用" = "The SNOOPY app isn’t available";
+
+/* ---- Asset pack errors and installer output ---- */
+
+/* %@ is a folder path */
+"素材包已就绪：%@" = "Asset pack ready: %@";
+/* %@ is a folder path */
+"尚未安装素材包：%@" = "Asset pack not installed: %@";
+/* %@ is an error description */
+"素材迁移失败：%@" = "Asset migration failed: %@";
+"未找到完整素材包" = "Complete asset pack not found";
+/* %@ is a file name */
+"素材文件缺失或无效：%@" = "Asset file missing or invalid: %@";
+"素材包正在安装" = "Asset pack is being installed";
+/* %ld is a system error number */
+"素材包替换失败（%ld）" = "Couldn’t replace the asset pack (%ld)";
+"不支持的素材索引版本：%ld" = "Unsupported asset index version: %ld";
+/* %@ is a file path */
+"未找到素材索引：%@" = "Asset index not found: %@";
+/* %@ is a file path */
+"素材索引中的路径无效：%@" = "Invalid path in asset index: %@";
+"未找到可播放的素材" = "No playable assets found";

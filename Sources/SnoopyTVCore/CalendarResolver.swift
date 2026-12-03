@@ -6,7 +6,9 @@ public enum SnoopyCalendarResolver {
         gregorian.timeZone = calendar.timeZone
         let components = gregorian.dateComponents([.month, .day, .weekday, .weekdayOrdinal], from: date)
         guard let month = components.month, let day = components.day else { return [] }
-        var events = Set<String>()
+        // tvOS 27.3 metadata tags evergreen material with `anyDay` next to
+        // its anniversary, so those assets stay in the everyday pool.
+        var events: Set<String> = ["anyDay"]
         if month == 1 && day == 1 { events.insert("newYearsDay") }
         if month == 2 && day == 14 { events.insert("valentinesDay") }
         if month == 4 && day == 1 { events.insert("aprilFoolsDay") }
@@ -48,6 +50,17 @@ public enum SnoopyCalendarResolver {
         if (month == 6 && day >= 21) || month == 7 || month == 8 || (month == 9 && day < 22) { events.insert("summer") }
         if (month == 9 && day >= 22) || month == 10 || month == 11 || (month == 12 && day < 21) { events.insert("fall") }
         if (month == 12 && day >= 21) || month == 1 || month == 2 || (month == 3 && day < 20) { events.insert("winter") }
+
+        // tvOS 27.3 adds sports seasons. Apple resolves them from league
+        // schedules; these are the usual North American league windows.
+        let monthDay = month * 100 + day
+        for (event, start, end) in [
+            ("baseballSeason", 320, 1105), ("basketballSeason", 1015, 625), ("footballSeason", 901, 215),
+            ("soccerSeason", 220, 1210), ("tennisSeason", 101, 1125), ("hockeySeason", 1001, 625),
+            ("golfSeason", 101, 901), ("formula1Season", 301, 1210), ("awardsSeason", 101, 315),
+        ] where start <= end ? (start...end).contains(monthDay) : (monthDay >= start || monthDay <= end) {
+            events.insert(event)
+        }
 
         var chinese = Calendar(identifier: .chinese)
         chinese.timeZone = calendar.timeZone

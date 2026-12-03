@@ -21,12 +21,27 @@ public struct BundleRecord: Codable, Sendable {
     public let preferredOrder: Int?
     public let activeDateRange: DateRange?
     public let version: String?
+    /// Apple's catalog model generation: 1 for the silent `idlechara_bundle*`
+    /// packs, 4 for the tvOS 27.3 `BDL_*` packs that carry audio.
+    public let compatibilityVersion: CompatibilityVersionRecord?
 
-    public init(name: String, preferredOrder: Int? = nil, activeDateRange: DateRange? = nil, version: String? = nil) {
+    public init(name: String, preferredOrder: Int? = nil, activeDateRange: DateRange? = nil, version: String? = nil,
+                compatibilityVersion: CompatibilityVersionRecord? = nil) {
         self.name = name
         self.preferredOrder = preferredOrder
         self.activeDateRange = activeDateRange
         self.version = version
+        self.compatibilityVersion = compatibilityVersion
+    }
+}
+
+public struct CompatibilityVersionRecord: Codable, Sendable, Equatable {
+    public let major: Int?
+    public let minor: Int?
+
+    public init(major: Int? = nil, minor: Int? = nil) {
+        self.major = major
+        self.minor = minor
     }
 }
 
@@ -63,6 +78,8 @@ public struct AssetRecord: Codable, Sendable, Identifiable {
     public let parentIdleSceneIDs: [String]?
     public let idleScene: IdleSceneRecord?
     public let visitor: VisitorRecord?
+    public let audio: SpriteAudioRecord?
+    public let ambientBed: AmbientBedRecord?
 
     public init(id: String, bundle: String? = nil, relativePath: String? = nil, path: String? = nil,
                 metadataType: String? = nil, type: String? = nil, status: JSONValue? = nil,
@@ -72,7 +89,8 @@ public struct AssetRecord: Codable, Sendable, Identifiable {
                 transitionPhase: String? = nil, transitionCategoryIDs: [String]? = nil,
                 transitionPair: TransitionPairRecord? = nil, transitionCategory: TransitionCategoryRecord? = nil,
                 scenePalette: ScenePaletteRecord? = nil, parentIdleSceneIDs: [String]? = nil,
-                idleScene: IdleSceneRecord? = nil, visitor: VisitorRecord? = nil) {
+                idleScene: IdleSceneRecord? = nil, visitor: VisitorRecord? = nil,
+                audio: SpriteAudioRecord? = nil, ambientBed: AmbientBedRecord? = nil) {
         self.id = id
         self.bundle = bundle
         self.relativePath = relativePath
@@ -95,14 +113,22 @@ public struct AssetRecord: Codable, Sendable, Identifiable {
         self.parentIdleSceneIDs = parentIdleSceneIDs
         self.idleScene = idleScene
         self.visitor = visitor
+        self.audio = audio
+        self.ambientBed = ambientBed
     }
 
     public var assetPath: String { relativePath ?? path ?? id }
     public var kind: String { metadataType ?? type ?? "unknown" }
+    /// `spriteContainerAudio` and `ambientBedClipSequence` records only carry
+    /// sound for other assets; they never join a visual selection pool.
+    public var isAudioOnly: Bool { audio != nil || ambientBed != nil
+        || kind == "spriteContainerAudio" || kind == "ambientBedClipSequence" }
     public var hasConditions: Bool {
-        guard let info = relevancyData?.objectValue?["info"] else { return false }
-        if case .array(let values) = info { return !values.isEmpty }
-        return false
+        guard case .array(let values)? = relevancyData?.objectValue?["info"] else { return false }
+        return values.contains { entry in
+            guard let clauses = entry.objectValue, !clauses.isEmpty else { return true }
+            return !clauses.keys.allSatisfy(RelevancyScorer.descriptiveKeys.contains)
+        }
     }
 }
 
@@ -250,6 +276,51 @@ public struct VisitorRecord: Codable, Sendable, Equatable {
     }
 }
 
+/// tvOS 27.3 `spriteContainerAudio`: one clip set per sprite of the parent
+/// asset. A clip is exactly as long as its sprite and starts on its first frame.
+public struct SpriteAudioRecord: Codable, Sendable, Equatable {
+    public struct Clip: Codable, Sendable, Equatable {
+        public let spriteBaseName: String
+        /// File names inside the audio asset's directory. Looping sprites may
+        /// carry several interchangeable takes.
+        public let variants: [String]
+
+        public init(spriteBaseName: String, variants: [String]) {
+            self.spriteBaseName = spriteBaseName
+            self.variants = variants
+        }
+    }
+
+    public let parentItemID: String
+    public let clips: [Clip]
+
+    public init(parentItemID: String, clips: [Clip]) {
+        self.parentItemID = parentItemID
+        self.clips = clips
+    }
+}
+
+/// tvOS 27.3 `ambientBedClipSequence`: either the looping base bed of a
+/// location, or a one-shot (often silent spacer) for a discrete layer.
+public struct AmbientBedRecord: Codable, Sendable, Equatable {
+    public let layer: String
+    public let discreteLayer: String?
+    public let loopable: Bool?
+    public let requiresFadeIn: Bool?
+    public let requiresFadeOut: Bool?
+    public let variants: [String]
+
+    public init(layer: String, discreteLayer: String? = nil, loopable: Bool? = nil,
+                requiresFadeIn: Bool? = nil, requiresFadeOut: Bool? = nil, variants: [String]) {
+        self.layer = layer
+        self.discreteLayer = discreteLayer
+        self.loopable = loopable
+        self.requiresFadeIn = requiresFadeIn
+        self.requiresFadeOut = requiresFadeOut
+        self.variants = variants
+    }
+}
+
 public struct MediaRecord: Codable, Sendable {
     public let name: String?
     public let relativePath: String?
@@ -310,12 +381,17 @@ public struct SelectionContext: Codable, Sendable, Equatable {
     /// character actions whose relevancy metadata depends on, or excludes,
     /// `sceneFullscreenEffectVisitor`.
     public var activeCategories: Set<String>
+    /// `sceneLocation` of the mounted IdleScene (backyard, woodlands,
+    /// publicPark). Only set while resolving assets that depend on that
+    /// scene, such as ambient beds; nil leaves location clauses unconstrained.
+    public var sceneLocation: String?
 
     public init(date: Date = .now, calendarIdentifier: Calendar.Identifier = .gregorian, timeOfDay: String? = nil,
                 routine: String? = nil, routineConditions: Set<String> = [],
                 weatherConditions: Set<String> = [], calendarEvents: Set<String> = [],
                 hourlyEvents: Set<String> = [], moonPhases: Set<String> = [], fulfilledDependencies: Set<String> = [],
-                excludedValues: Set<String> = [], activeCategories: Set<String> = []) {
+                excludedValues: Set<String> = [], activeCategories: Set<String> = [],
+                sceneLocation: String? = nil) {
         self.date = date
         self.calendarIdentifier = calendarIdentifier
         self.timeOfDay = timeOfDay
@@ -328,6 +404,7 @@ public struct SelectionContext: Codable, Sendable, Equatable {
         self.fulfilledDependencies = fulfilledDependencies
         self.excludedValues = excludedValues
         self.activeCategories = activeCategories
+        self.sceneLocation = sceneLocation
     }
 }
 

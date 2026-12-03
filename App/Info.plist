@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleIdentifier</key><string>com.dingdangnao.snoopy.companion</string>
     <key>CFBundleName</key><string>SNOOPY</string>
     <key>CFBundleDisplayName</key><string>SNOOPY</string>
     <key>CFBundleExecutable</key><string>SnoopyCompanion</string>
     <key>CFBundleIconFile</key><string>SnoopyIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.1</string>
-    <key>CFBundleVersion</key><string>115</string>
+    <key>CFBundleShortVersionString</key><string>2.0.001</string>
+    <key>CFBundleVersion</key><string>200</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -17,5 +18,5 @@
         <key>CFBundleTypeRole</key><string>Viewer</string>
         <key>CFBundleURLSchemes</key><array><string>snoopy-screensaver</string></array>
     </dict></array>
-    <key>NSLocationUsageDescription</key><string>用于获取当地天气并调整 SNOOPY 播放内容。</string>
+    <key>NSLocationUsageDescription</key><string>SNOOPY uses your location to get the local weather and match the scenes it plays.</string>
 </dict></plist>

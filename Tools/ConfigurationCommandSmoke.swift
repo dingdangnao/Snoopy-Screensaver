@@ -63,6 +63,9 @@ enum SnoopyCompanionBridge {
             "menu": SnoopyPreferences.menuBarIconVisible,
             "wallpaper": SnoopyPreferences.wallpaperEnabled,
             "unified": SnoopyPreferences.unifiedDisplaysEnabled,
+            "sound": SnoopyPreferences.soundEnabled,
+            "wallpaperSound": SnoopyPreferences.wallpaperSoundEnabled,
+            "volume": SnoopyPreferences.soundVolume,
         ])
     }
 }
@@ -100,12 +103,18 @@ enum ConfigurationCommandSmoke {
             $0.itemTitles == SnoopyPreferences.refreshHourChoices.map { "\($0) 小时" }
         }), let key = controls.compactMap({ $0 as? NSSecureTextField }).first,
         let host = controls.compactMap({ $0 as? NSTextField }).first(where: { $0.placeholderString == "xxxxxxxx.qweatherapi.com" }),
-        let city = controls.compactMap({ $0 as? NSTextField }).first(where: { $0.placeholderString == "城市" }) else {
+        let city = controls.compactMap({ $0 as? NSTextField }).first(where: { $0.placeholderString == "城市" }),
+        let saverSound = controls.first(where: { $0.identifier?.rawValue == "settings.sound.screenSaver" }) as? NSButton,
+        let wallpaperSound = controls.first(where: { $0.identifier?.rawValue == "settings.sound.wallpaper" }) as? NSButton,
+        let volume = controls.first(where: { $0.identifier?.rawValue == "settings.sound.volume" }) as? NSSlider else {
             throw failure("missing expected input controls")
         }
         window.makeKeyAndOrderFront(nil)
         run(0.2)
         try awaitReady(content)
+        try require(saverSound.state == .on && wallpaperSound.state == .off && volume.doubleValue == 1
+                    && saverSound.isEnabled && !wallpaperSound.isEnabled && volume.isEnabled,
+                    "untouched sound settings did not load their defaults")
         enabled.state = .on
         try perform(enabled)
         autoLocation.state = .off
@@ -122,12 +131,22 @@ enum ConfigurationCommandSmoke {
         city.stringValue = "测试城市一"
         frequency.selectItem(withTitle: "5 小时")
         menu.state = .off; wallpaper.state = .on; unified.state = .on
+        try perform(wallpaper)
+        try require(wallpaperSound.isEnabled, "wallpaper sound stays disabled with the wallpaper on")
+        saverSound.state = .off; try perform(saverSound)
+        try require(!volume.isEnabled, "volume remains active with both sounds off")
+        wallpaperSound.state = .on; try perform(wallpaperSound)
+        try require(volume.isEnabled, "volume stays disabled with wallpaper sound on")
+        volume.doubleValue = 0.35
+        try require(SnoopyPreferences.soundEnabled && !SnoopyPreferences.wallpaperSoundEnabled && SnoopyPreferences.soundVolume == 1,
+                    "sound drafts were persisted before a save action")
 
         try perform(refresh)
         try awaitDispatch(expectedCount: 1)
         try require(SnoopyCompanionBridge.commands == ["refresh"], "update must dispatch exactly one refresh")
         let first = SnoopyCompanionBridge.preferenceSnapshots[0]
-        try require(matches(first, hours: 5, autoLocation: false, host: "test-one.qweatherapi.com", city: "测试城市一", menu: false, wallpaper: true, unified: true),
+        try require(matches(first, hours: 5, autoLocation: false, host: "test-one.qweatherapi.com", city: "测试城市一", menu: false, wallpaper: true, unified: true,
+                            sound: false, wallpaperSound: true, volume: 0.35),
                     "update dispatched before every control value was persisted")
         try require(Set(SnoopyCompanionBridge.credentialProviders) == Set([SnoopyWeatherProvider.caiyun.rawValue, SnoopyWeatherProvider.qweather.rawValue]) && SnoopyCompanionBridge.credentialProviders.count == 2,
                     "update did not persist both provider drafts once")
@@ -138,20 +157,29 @@ enum ConfigurationCommandSmoke {
         city.stringValue = "测试城市二"
         frequency.selectItem(withTitle: "8 小时")
         menu.state = .on; wallpaper.state = .off; unified.state = .off
+        try perform(wallpaper)
+        try require(!wallpaperSound.isEnabled && wallpaperSound.state == .on && !volume.isEnabled,
+                    "wallpaper sound does not follow the wallpaper draft")
+        saverSound.state = .on; try perform(saverSound)
+        try require(volume.isEnabled, "volume stays disabled with screen saver sound on")
+        volume.doubleValue = 0.8
         try perform(locate)
         try awaitDispatch(expectedCount: 2)
         try require(SnoopyCompanionBridge.commands == ["refresh", "locate"], "locate must dispatch exactly one locate")
         let second = SnoopyCompanionBridge.preferenceSnapshots[1]
-        try require(matches(second, hours: 8, autoLocation: true, host: "test-two.qweatherapi.com", city: "测试城市二", menu: true, wallpaper: false, unified: false),
+        try require(matches(second, hours: 8, autoLocation: true, host: "test-two.qweatherapi.com", city: "测试城市二", menu: true, wallpaper: false, unified: false,
+                            sound: true, wallpaperSound: true, volume: 0.8),
                     "locate dispatched before every control value was persisted")
         try require(autoLocation.state == .on, "locate did not enable system location")
         try require(SnoopyCompanionBridge.credentialProviders.count == 2, "locate unexpectedly resaved cleared drafts")
-        try require(refresh.isEnabled && locate.isEnabled, "settings remained busy after command completion")
+        try require(refresh.isEnabled && locate.isEnabled && saverSound.isEnabled && volume.isEnabled,
+                    "settings remained busy after command completion")
 
         var passed = ["update_dispatches_one_command_after_saving_all_controls",
                       "update_saves_both_fake_provider_drafts_once",
                       "locate_dispatches_one_command_after_saving_all_controls",
-                      "successful_commands_clear_drafts_and_restore_controls"]
+                      "successful_commands_clear_drafts_and_restore_controls",
+                      "sound_controls_load_defaults_follow_drafts_and_persist_with_each_command"]
 
         let caiyun = SnoopyWeatherProvider.caiyun.rawValue
         let qweather = SnoopyWeatherProvider.qweather.rawValue
@@ -194,6 +222,7 @@ enum ConfigurationCommandSmoke {
         city.stringValue = "失败后的草稿"
         frequency.selectItem(withTitle: "5 小时")
         menu.state = .off; wallpaper.state = .on; unified.state = .on
+        saverSound.state = .off; volume.doubleValue = 0.1
         SnoopyCompanionBridge.failCredentialStore = true
         let attempts = SnoopyCompanionBridge.credentialStoreAttempts
         try perform(refresh)
@@ -201,7 +230,8 @@ enum ConfigurationCommandSmoke {
             SnoopyCompanionBridge.credentialStoreAttempts > attempts && refresh.isEnabled
         }
         try require(key.stringValue == "dummy-B" && host.stringValue == "failed-save.qweatherapi.com"
-                    && city.stringValue == "失败后的草稿", "failed save discarded the active input draft")
+                    && city.stringValue == "失败后的草稿" && saverSound.state == .off && abs(volume.doubleValue - 0.1) < 0.001,
+                    "failed save discarded the active input draft")
         try select(.caiyun)
         try require(key.stringValue == "dummy-A", "failed save discarded another provider draft")
         try select(.qweather)
@@ -209,7 +239,8 @@ enum ConfigurationCommandSmoke {
                     "failed save left inputs unusable")
         try require(SnoopyCompanionBridge.commands == ["refresh", "locate"], "failed save dispatched a runtime command")
         try require(SnoopyPreferences.qweatherHost == "test-two.qweatherapi.com"
-                    && SnoopyPreferences.weatherRefreshHours == 8 && SnoopyPreferences.menuBarIconVisible,
+                    && SnoopyPreferences.weatherRefreshHours == 8 && SnoopyPreferences.menuBarIconVisible
+                    && SnoopyPreferences.soundEnabled && abs(SnoopyPreferences.soundVolume - 0.8) < 0.001,
                     "failed save persisted incomplete control changes")
         try require(controls.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "测试保存失败" },
                     "failed save did not show its error")
@@ -222,6 +253,8 @@ enum ConfigurationCommandSmoke {
         try require(key.stringValue.isEmpty && SnoopyCompanionBridge.credentialProviders.count == 4,
                     "retry did not save both preserved drafts and then clear the field")
         try awaitCondition("retry did not confirm credential readability") { key.placeholderString == "已保存" }
+        try require(!SnoopyPreferences.soundEnabled && abs(SnoopyPreferences.soundVolume - 0.1) < 0.001,
+                    "retry did not save the preserved sound drafts")
         try require(SnoopyCompanionBridge.receivedOnlyDummyCredentials, "credential tests received non-dummy data")
         passed.append("successful_retry_saves_preserved_drafts_and_confirms_readability")
 
@@ -260,6 +293,11 @@ enum ConfigurationCommandSmoke {
                     "Update validated or saved the stale city instead of the active field editor value")
         passed.append("update_validates_and_saves_active_city_editor_value")
         window.orderOut(nil)
+        SnoopyPreferences.soundEnabled = true; SnoopyPreferences.wallpaperSoundEnabled = false
+        SnoopyPreferences.soundVolume = 0.6
+        try require(controller.window === window && saverSound.state == .on && wallpaperSound.state == .off
+                    && abs(volume.doubleValue - 0.6) < 0.001, "reopening did not load the stored sound settings")
+        passed.append("reopening_loads_stored_sound_settings")
         let output: [String: Any] = ["passed": passed, "count": passed.count,
                                     "commands": SnoopyCompanionBridge.commands,
                                     "credentialStoreIsInMemoryStub": true,
@@ -269,7 +307,10 @@ enum ConfigurationCommandSmoke {
         withExtendedLifetime(controller) {}
     }
 
-    static func matches(_ snapshot: [String: Any], hours: Int, autoLocation: Bool, host: String, city: String, menu: Bool, wallpaper: Bool, unified: Bool) -> Bool {
+    static func matches(_ snapshot: [String: Any], hours: Int, autoLocation: Bool, host: String, city: String, menu: Bool, wallpaper: Bool, unified: Bool,
+                        sound: Bool, wallpaperSound: Bool, volume: Double) -> Bool {
+        snapshot["sound"] as? Bool == sound && snapshot["wallpaperSound"] as? Bool == wallpaperSound &&
+        (snapshot["volume"] as? Double).map { abs($0 - volume) < 0.001 } == true &&
         snapshot["enabled"] as? Bool == true && snapshot["provider"] as? String == SnoopyWeatherProvider.qweather.rawValue &&
         snapshot["hours"] as? Int == hours && snapshot["autoLocation"] as? Bool == autoLocation &&
         snapshot["host"] as? String == host && snapshot["city"] as? String == city &&

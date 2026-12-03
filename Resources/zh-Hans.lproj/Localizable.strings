@@ -1,0 +1,233 @@
+/* SNOOPY — Localizable.strings (zh-Hans)
+   Keys are the Simplified Chinese source texts used in the code. */
+
+
+/* ---- Product name. "SNOOPY" is always written in capitals. ---- */
+
+/* Title of the settings window and of the hand-off sheet */
+"SNOOPY 设置" = "SNOOPY 设置";
+/* Menu item and red button in the settings footer */
+"退出 SNOOPY" = "退出 SNOOPY";
+
+/* ---- Settings window: buttons ---- */
+
+"保存" = "保存";
+"取消" = "取消";
+/* Hand-off sheet shown by the screen saver host */
+"关闭" = "关闭";
+/* Hand-off sheet: opens the settings window of the SNOOPY app */
+"打开设置" = "打开设置";
+
+/* ---- Settings window: Display & Sound section ---- */
+
+/* Section title */
+"显示与声音" = "显示与声音";
+/* Checkbox */
+"显示菜单栏图标" = "显示菜单栏图标";
+/* Checkbox: plays the scenes as the desktop wallpaper */
+"动态桌面" = "动态桌面";
+/* Checkbox: every display plays the same scene at the same time */
+"统一显示器" = "统一显示器";
+/* Checkbox and menu item */
+"开机启动" = "开机启动";
+/* Button and menu item: opens System Settings > General > Login Items */
+"登录项设置…" = "登录项设置…";
+/* Checkbox. Shares one row with the next checkbox and the volume slider: keep it short */
+"屏保声音" = "屏保声音";
+/* Checkbox. Shares one row with the previous checkbox and the volume slider: keep it short */
+"动态桌面声音" = "动态桌面声音";
+/* Accessibility label of the volume slider and its speaker icon */
+"音量" = "音量";
+
+/* ---- Settings window: Weather section ---- */
+
+/* Section title */
+"天气" = "天气";
+/* Checkbox: the scenes follow the local weather */
+"天气联动" = "天气联动";
+/* Row title of the provider pop-up */
+"天气平台" = "天气平台";
+/* Weather provider (brand name) */
+"彩云天气" = "彩云天气";
+/* Weather provider (brand name) */
+"和风天气" = "和风天气";
+/* Row title and placeholder of the credential field */
+"API Key" = "API Key";
+/* Row title and placeholder of the credential field for Caiyun Weather */
+"Token" = "Token";
+/* Row title; the term used by the QWeather console */
+"API Host" = "API Host";
+/* Placeholder of the credential field when a key is stored */
+"已保存" = "已保存";
+/* Row title of the interval pop-up */
+"更新频率" = "更新频率";
+/* Interval pop-up item */
+"1 小时" = "1 小时";
+/* Interval pop-up item; the number is 3, 5, 8 or 12 */
+"%ld 小时" = "%ld 小时";
+/* Checkbox */
+"跟随系统位置" = "跟随系统位置";
+/* Button: asks the system for the current location */
+"获取位置" = "获取位置";
+/* Row title and placeholder of the city field */
+"城市" = "城市";
+/* %@ is the name of the place used for the weather */
+"所在地 · %@" = "所在地 · %@";
+"所在地 · 未设置" = "所在地 · 未设置";
+/* Button */
+"更新天气" = "更新天气";
+/* Status line */
+"正在定位…" = "正在定位…";
+/* Status line */
+"开机启动设置失败" = "开机启动设置失败";
+
+/* ---- Settings window: missing asset pack ---- */
+
+/* Shown above the folder path */
+"请将素材包放入到目录中" = "请将素材包放入到目录中";
+/* Button */
+"打开目录" = "打开目录";
+
+/* ---- Screen saver: missing asset pack ---- */
+
+/* %@ is a folder path. The first line is emphasized; keep the path after the line break */
+"请将 SNOOPY 素材包放置到\n%@ 中。" = "请将 SNOOPY 素材包放置到\n%@ 中。";
+
+/* ---- Menu bar menu ---- */
+
+"位置：%@" = "位置：%@";
+/* Shown after "Location:" when no location is known */
+"未获取位置" = "未获取位置";
+"天气：%@" = "天气：%@";
+/* Shown after "Weather:" when no weather is known */
+"暂无天气" = "暂无天气";
+/* Separator between weather conditions */
+"、" = "、";
+/* %@ is a date and time */
+"最后更新：%@" = "最后更新：%@";
+/* Shown after "Last Updated:" */
+"未更新" = "未更新";
+/* %@ is a weather status line that reports a problem */
+"更新状态：%@" = "更新状态：%@";
+/* Turns the live wallpaper on */
+"开始 SNOOPY 壁纸" = "开始 SNOOPY 壁纸";
+/* Turns the live wallpaper off */
+"停止 SNOOPY 壁纸" = "停止 SNOOPY 壁纸";
+/* Skips to the next scene */
+"下一个场景" = "下一个场景";
+/* Disabled menu item */
+"壁纸加载失败" = "壁纸加载失败";
+"设置…" = "设置…";
+
+/* ---- Standard Edit menu ---- */
+
+"编辑" = "编辑";
+"撤销" = "撤销";
+"剪切" = "剪切";
+"复制" = "复制";
+"粘贴" = "粘贴";
+"全选" = "全选";
+
+/* ---- Alerts ---- */
+
+/* Alert and status line */
+"无法更改开机启动" = "无法更改开机启动";
+"设置不可用" = "设置不可用";
+"确定" = "确定";
+/* Launch at Login needs the app in the Applications folder */
+"请先安装 SNOOPY" = "请先安装 SNOOPY";
+"开机启动选项无效" = "开机启动选项无效";
+
+/* ---- Weather conditions ---- */
+
+"晴" = "晴";
+"多云" = "多云";
+"雨" = "雨";
+"雪" = "雪";
+"冻雨" = "冻雨";
+"雷暴" = "雷暴";
+"雾" = "雾";
+"大风" = "大风";
+
+/* ---- Weather status lines. They share a row with the Update Weather button: keep them short. ---- */
+
+"尚未更新" = "尚未更新";
+"已关闭" = "已关闭";
+"正在更新…" = "正在更新…";
+"正在定位并更新…" = "正在定位并更新…";
+/* Follows the provider name: "QWeather · Updating" */
+"更新中" = "更新中";
+/* Followed by the time: "Updated · 10:00" */
+"已更新" = "已更新";
+/* Follows the time: "Updated · 10:00 · Last known location" */
+"缓存位置" = "缓存位置";
+"更新已取消" = "更新已取消";
+"位置已更新" = "位置已更新";
+"使用缓存位置" = "使用缓存位置";
+
+/* ---- Location errors. Shown after the provider name: "QWeather · Location Services is off". ---- */
+
+"系统定位已关闭" = "系统定位已关闭";
+"未获得定位权限" = "未获得定位权限";
+/* Names the Get Location button */
+"请先获取系统位置" = "请先获取系统位置";
+"定位超时" = "定位超时";
+"定位暂不可用" = "定位暂不可用";
+"定位失败，使用缓存位置" = "定位失败，使用缓存位置";
+"请设置所在地" = "请设置所在地";
+
+/* ---- Weather errors. Shown after the provider name. ---- */
+
+"请填写城市" = "请填写城市";
+"未找到所在地" = "未找到所在地";
+"天气数据不可用" = "天气数据不可用";
+"请填写 API Key" = "请填写 API Key";
+"请填写和风 API Host" = "请填写和风 API Host";
+"API Key 或接口权限不可用" = "API Key 或接口权限不可用";
+"请在设置中重新保存 API Key" = "请在设置中重新保存 API Key";
+"钥匙串保存失败" = "钥匙串保存失败";
+/* A request error and its HTTP status code */
+"%@（HTTP %@）" = "%@（HTTP %@）";
+"请求额度已用完" = "请求额度已用完";
+"API 凭据无效" = "API 凭据无效";
+"天气接口权限不可用" = "天气接口权限不可用";
+"和风 API Host 不匹配" = "和风 API Host 不匹配";
+"天气账户余额不足" = "天气账户余额不足";
+"天气请求参数不可用" = "天气请求参数不可用";
+"天气接口不存在" = "天气接口不存在";
+"天气服务暂不可用" = "天气服务暂不可用";
+"天气请求超时" = "天气请求超时";
+"天气域名解析失败" = "天气域名解析失败";
+"天气服务安全连接失败" = "天气服务安全连接失败";
+"网络未连接" = "网络未连接";
+"天气服务连接失败" = "天气服务连接失败";
+"网络连接不可用" = "网络连接不可用";
+
+/* ---- API key storage errors (settings status line) ---- */
+
+"API Key 保存失败" = "API Key 保存失败";
+"API Key 保存后无法读取，请重试" = "API Key 保存后无法读取，请重试";
+"无法检查 API Key" = "无法检查 API Key";
+/* The companion app that stores the key could not be found */
+"控制程序不可用" = "控制程序不可用";
+
+/* ---- Asset pack errors and installer output ---- */
+
+/* %@ is a folder path */
+"素材包已就绪：%@" = "素材包已就绪：%@";
+/* %@ is a folder path */
+"尚未安装素材包：%@" = "尚未安装素材包：%@";
+/* %@ is an error description */
+"素材迁移失败：%@" = "素材迁移失败：%@";
+"未找到完整素材包" = "未找到完整素材包";
+/* %@ is a file name */
+"素材文件缺失或无效：%@" = "素材文件缺失或无效：%@";
+"素材包正在安装" = "素材包正在安装";
+/* %ld is a system error number */
+"素材包替换失败（%ld）" = "素材包替换失败（%ld）";
+"不支持的素材索引版本：%ld" = "不支持的素材索引版本：%ld";
+/* %@ is a file path */
+"未找到素材索引：%@" = "未找到素材索引：%@";
+/* %@ is a file path */
+"素材索引中的路径无效：%@" = "素材索引中的路径无效：%@";
+"未找到可播放的素材" = "未找到可播放的素材";

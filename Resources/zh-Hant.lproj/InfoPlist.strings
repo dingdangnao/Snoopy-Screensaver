@@ -1,0 +1,6 @@
+/* Names shown by Finder and System Settings. */
+"CFBundleDisplayName" = "SNOOPY";
+"CFBundleName" = "SNOOPY";
+
+/* Shown when macOS asks whether SNOOPY may use the location. */
+"NSLocationUsageDescription" = "用於取得當地天氣並調整 SNOOPY 的播放內容。";

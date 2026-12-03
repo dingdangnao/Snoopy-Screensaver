@@ -36,6 +36,11 @@
 		A034 /* SettingsHeader.png in Resources */ = {isa = PBXBuildFile; fileRef = B037 /* SettingsHeader.png */; };
 		A035 /* GitHub.svg in Resources */ = {isa = PBXBuildFile; fileRef = B038 /* GitHub.svg */; };
 		A036 /* GitHub-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = B039 /* GitHub-LICENSE.txt */; };
+		A037 /* AudioSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B040 /* AudioSupport.swift */; };
+		A038 /* SnoopyAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = B041 /* SnoopyAudio.swift */; };
+		A039 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = B042 /* Localization.swift */; };
+		A040 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = B043 /* Localizable.strings */; };
+		A041 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = B044 /* InfoPlist.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -71,6 +76,19 @@
 		B037 /* SettingsHeader.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = SettingsHeader.png; sourceTree = "<group>"; };
 		B038 /* GitHub.svg */ = {isa = PBXFileReference; lastKnownFileType = image.svg; path = Icons/GitHub.svg; sourceTree = "<group>"; };
 		B039 /* GitHub-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Icons/GitHub-LICENSE.txt; sourceTree = "<group>"; };
+		B040 /* AudioSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSupport.swift; sourceTree = "<group>"; };
+		B041 /* SnoopyAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnoopyAudio.swift; sourceTree = "<group>"; };
+		B042 /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
+		B045 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		B046 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
+		B047 /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/Localizable.strings; sourceTree = "<group>"; };
+		B048 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		B049 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		B050 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		B051 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		B052 /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		B053 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		B054 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -116,6 +134,8 @@
 				B033 /* AssetPackSupport.swift */,
 				B034 /* FrameScheduling.swift */,
 				B036 /* SharedDisplayCoordinator.swift */,
+				B040 /* AudioSupport.swift */,
+				B042 /* Localization.swift */,
 			);
 			path = Sources/SnoopyTVCore;
 			sourceTree = "<group>";
@@ -126,6 +146,7 @@
 				B006 /* SnoopySaverView.swift */,
 				B032 /* SnoopyConfigurationController.swift */,
 				B035 /* CompanionBridge.swift */,
+				B041 /* SnoopyAudio.swift */,
 				B010 /* Info.plist */,
 			);
 			path = ScreenSaver;
@@ -160,6 +181,8 @@
 				B037 /* SettingsHeader.png */,
 				B038 /* GitHub.svg */,
 				B039 /* GitHub-LICENSE.txt */,
+				B043 /* Localizable.strings */,
+				B044 /* InfoPlist.strings */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -206,6 +229,10 @@
 			knownRegions = (
 				en,
 				Base,
+				ja,
+				ko,
+				"zh-Hans",
+				"zh-Hant",
 			);
 			mainGroup = D001;
 			productRefGroup = D005 /* Products */;
@@ -229,6 +256,8 @@
 				A034 /* SettingsHeader.png in Resources */,
 				A035 /* GitHub.svg in Resources */,
 				A036 /* GitHub-LICENSE.txt in Resources */,
+				A040 /* Localizable.strings in Resources */,
+				A041 /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -276,10 +305,40 @@
 				A031 /* FrameScheduling.swift in Sources */,
 				A033 /* SharedDisplayCoordinator.swift in Sources */,
 				A032 /* CompanionBridge.swift in Sources */,
+				A037 /* AudioSupport.swift in Sources */,
+				A038 /* SnoopyAudio.swift in Sources */,
+				A039 /* Localization.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		B043 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				B045 /* en */,
+				B046 /* ja */,
+				B047 /* ko */,
+				B048 /* zh-Hans */,
+				B049 /* zh-Hant */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		B044 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				B050 /* en */,
+				B051 /* ja */,
+				B052 /* ko */,
+				B053 /* zh-Hans */,
+				B054 /* zh-Hant */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		F010 /* Debug */ = {
@@ -377,12 +436,12 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 200;
 				DEAD_CODE_STRIPPING = YES;
 				INFOPLIST_FILE = ScreenSaver/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = SNOOPY;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0.001;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dingdangnao.screensaver.snoopy;
 				PRODUCT_NAME = SNOOPY;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -399,7 +458,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 115;
+				CURRENT_PROJECT_VERSION = 200;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				"DEVELOPMENT_TEAM[sdk=macosx*]" = HUR49FVWF4;
@@ -408,7 +467,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = SNOOPY;
 				INSTALL_PATH = "/Library/Screen Savers";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 2.0.001;
 				OTHER_CODE_SIGN_FLAGS = "--timestamp";
 				PRODUCT_BUNDLE_IDENTIFIER = com.dingdangnao.screensaver.snoopy;
 				PRODUCT_NAME = SNOOPY;

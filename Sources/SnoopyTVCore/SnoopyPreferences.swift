@@ -2,11 +2,13 @@ import Foundation
 
 public enum SnoopyWeatherProvider: String, Codable, CaseIterable, Sendable {
     case openMeteo, caiyun, qweather, openWeather
-    public var title: String {
+    public var title: String { titleMessage.localized }
+    /// Brand names stay as written; the Chinese services have their own names per language.
+    public var titleMessage: SnoopyLocalizedMessage {
         switch self {
         case .openMeteo: return "Open-Meteo"
-        case .caiyun: return "彩云天气"
-        case .qweather: return "和风天气"
+        case .caiyun: return LM("彩云天气")
+        case .qweather: return LM("和风天气")
         case .openWeather: return "OpenWeather"
         }
     }
@@ -163,6 +165,26 @@ public enum SnoopyPreferences {
         get { storedBool(unifiedDisplaysEnabledKey) }
         set { defaults.set(newValue, forKey: unifiedDisplaysEnabledKey) }
     }
+    /// Sound of the tvOS 27.3 assets. On by default for the screen saver, as
+    /// on Apple TV; the always-visible desktop wallpaper stays quiet unless
+    /// asked. Packs without audio assets are silent either way.
+    public static var soundEnabled: Bool {
+        get { storedValue(forKey: "SnoopySoundEnabled") == nil || storedBool("SnoopySoundEnabled") }
+        set { defaults.set(newValue, forKey: "SnoopySoundEnabled") }
+    }
+    public static var wallpaperSoundEnabled: Bool {
+        get { storedBool("SnoopyWallpaperSoundEnabled") }
+        set { defaults.set(newValue, forKey: "SnoopyWallpaperSoundEnabled") }
+    }
+    /// Linear gain, 0...1, applied on top of the system output volume.
+    public static var soundVolume: Double {
+        get {
+            let value = storedValue(forKey: "SnoopySoundVolume")
+            let volume = (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init) ?? 1
+            return volume.isFinite ? min(1, max(0, volume)) : 1
+        }
+        set { defaults.set(min(1, max(0, newValue)), forKey: "SnoopySoundVolume") }
+    }
     /// A non-empty manual weather condition used for testing scenes.
     public static var weatherOverride: String? {
         storedString(weatherOverrideKey).flatMap { $0.isEmpty ? nil : $0 }
@@ -193,9 +215,34 @@ public enum SnoopyPreferences {
         get { storedString("SnoopyQWeatherHost") ?? "" }
         set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "SnoopyQWeatherHost") }
     }
+    /// The companion saves the status in the source language together with
+    /// its parts, so that each reader shows it in its own language.
+    public static var weatherStatusMessage: SnoopyLocalizedMessage {
+        get {
+            guard let text = storedString("SnoopyWeatherStatus") else { return SnoopyWeatherStatus.notUpdated }
+            if let data = storedValue(forKey: "SnoopyWeatherStatusMessage") as? Data,
+               let saved = try? JSONDecoder().decode(SavedWeatherStatus.self, from: data), saved.text == text {
+                return saved.message
+            }
+            return .legacyStatus(text)
+        }
+        set {
+            let saved = SavedWeatherStatus(text: newValue.source, message: newValue)
+            defaults.set(saved.text, forKey: "SnoopyWeatherStatus")
+            defaults.set(try? JSONEncoder().encode(saved), forKey: "SnoopyWeatherStatusMessage")
+        }
+    }
+    /// The plain text keeps older versions readable and tells whether the parts still belong to it.
+    private struct SavedWeatherStatus: Codable {
+        let text: String
+        let message: SnoopyLocalizedMessage
+    }
     public static var weatherStatus: String {
-        get { storedString("SnoopyWeatherStatus") ?? "尚未更新" }
-        set { defaults.set(newValue, forKey: "SnoopyWeatherStatus") }
+        get { weatherStatusMessage.localized }
+        set {
+            defaults.set(newValue, forKey: "SnoopyWeatherStatus")
+            defaults.removeObject(forKey: "SnoopyWeatherStatusMessage")
+        }
     }
     public static func hasCredential(for provider: SnoopyWeatherProvider) -> Bool {
         storedBool("SnoopyCredentialPresent.\(provider.rawValue)")

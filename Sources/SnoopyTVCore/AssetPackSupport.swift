@@ -20,10 +20,10 @@ public enum AssetPackError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .unavailable: return "未找到完整素材包"
-        case .invalidFile(let name): return "素材文件缺失或无效：\(name)"
-        case .installationInProgress: return "素材包正在安装"
-        case .atomicReplacementFailed(let code): return "素材包替换失败（\(code)）"
+        case .unavailable: return L("未找到完整素材包")
+        case .invalidFile(let name): return String(format: L("素材文件缺失或无效：%@"), name)
+        case .installationInProgress: return L("素材包正在安装")
+        case .atomicReplacementFailed(let code): return String(format: L("素材包替换失败（%ld）"), Int(code))
         }
     }
 }

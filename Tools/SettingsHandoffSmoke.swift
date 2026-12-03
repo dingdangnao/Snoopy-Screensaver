@@ -5,6 +5,7 @@ import Foundation
 /// This bridge substitute keeps the test completely local and credential-free.
 @MainActor
 enum SnoopyCompanionBridge {
+    static var applicationURL: URL? { nil }
     static let stateNotification = Notification.Name("com.dingdangnao.snoopy.test.handoff")
     static var openCalls = 0
     static var completions: [(Bool) -> Void] = []
@@ -15,6 +16,7 @@ enum SnoopyCompanionBridge {
     static func setUsage(id: String, active: Bool, kind: String) {}
     static func send(command: String) {}
     static func openAssetDirectory() {}
+    static func credentialIsReadable(provider: String) async throws -> Bool { false }
     static func storeCredential(provider: String, key: String) async throws {
         throw NSError(domain: "SettingsHandoffSmoke", code: 1)
     }
@@ -50,7 +52,7 @@ enum SettingsHandoffSmoke {
         SnoopyCompanionBridge.completions.removeFirst()(false)
         run(0.1)
         try require(parent.attachedSheet === retry && retry.isVisible, "failed handoff hid the fallback sheet")
-        let open = try button("打开设置", in: retry)
+        let open = try button(L("打开设置"), in: retry)
         try require(open.isEnabled, "failed handoff disabled retry")
         if let path = ProcessInfo.processInfo.environment["SNOOPY_HANDOFF_SCREENSHOT"], path.hasPrefix("/private/tmp/"),
            let content = retry.contentView, let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
@@ -71,7 +73,7 @@ enum SettingsHandoffSmoke {
         parent.beginSheet(cancellable)
         run(0.2)
         let lateCompletion = SnoopyCompanionBridge.completions.removeFirst()
-        try perform(button("关闭", in: cancellable))
+        try perform(button(L("关闭"), in: cancellable))
         run(0.1)
         try require(parent.attachedSheet == nil && !cancellable.isVisible, "cancel did not close host sheet")
         let unrelated = makeWindow("Unrelated Modal")

@@ -33,6 +33,14 @@ else
 fi
 cp "$ROOT/App/Info.plist" "$DEST/Contents/Info.plist"
 cp "$ROOT/App/Resources/SnoopyIcon.icns" "$DEST/Contents/Resources/SnoopyIcon.icns"
+# The tables are not compiled into the binary: copy them on every run, and
+# remove the ones a previous build left behind.
+rm -rf "$DEST/Contents/Resources/"*.lproj
+for LPROJ in "$ROOT"/Resources/*.lproj; do
+  [ -f "$LPROJ/Localizable.strings" ] || { echo "missing $LPROJ/Localizable.strings" >&2; exit 1; }
+  mkdir -p "$DEST/Contents/Resources/$(basename "$LPROJ")"
+  cp "$LPROJ"/*.strings "$DEST/Contents/Resources/$(basename "$LPROJ")/"
+done
 IDENTITY="${SNOOPY_COMPANION_SIGN_IDENTITY:-${EXPANDED_CODE_SIGN_IDENTITY:--}}"
 if [ -z "$IDENTITY" ]; then IDENTITY=-; fi
 if [ "$IDENTITY" = - ]; then

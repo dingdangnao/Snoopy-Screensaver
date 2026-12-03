@@ -12,17 +12,13 @@ public enum SpritePlacementResolver {
         aspectFitFrame(contentSize: designViewport, in: bounds)
     }
 
-    /// Standalone ActiveScene movies always fill the display height. Narrower
-    /// displays (16:10, 4:3, and 1:1) crop equal amounts from the left and
-    /// right; ultrawide displays keep the full movie and expose black sidebars.
+    /// Standalone ActiveScene movies, their transition mattes and full-screen
+    /// effects cover the whole display at any aspect ratio: narrower displays
+    /// crop equal amounts from the left and right, wider displays from the
+    /// top and bottom. No display ever shows bars around a movie.
     public static func activeVideoViewport(in bounds: CGRect) -> CGRect {
-        guard bounds.height > 0 else { return bounds }
-        let scale = bounds.height / designViewport.height
-        let size = CGSize(width: designViewport.width * scale, height: bounds.height)
-        return CGRect(
-            x: bounds.midX - size.width / 2, y: bounds.minY,
-            width: size.width, height: size.height
-        )
+        guard bounds.width > 0, bounds.height > 0 else { return bounds }
+        return aspectFillFrame(contentSize: designViewport, in: bounds)
     }
 
     public static func aspectFillFrame(contentSize: CGSize, in bounds: CGRect) -> CGRect {

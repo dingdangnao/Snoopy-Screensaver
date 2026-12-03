@@ -22,6 +22,8 @@ final class WallpaperController {
     var errorTitle: String?
     var onChange: (() -> Void)?
     var hasRunningPlayback = false
+    var nextSceneRequests = 0
+    func advanceToNextScene() { nextSceneRequests += 1 }
     func setEnabled(_ value: Bool) { enabled = value; onChange?() }
     func setScreenSaverActive(_ value: Bool) {}
     func makeConfigurationView() throws -> ScreenSaverView {
@@ -147,6 +149,31 @@ extension CompanionDelegate {
         return ["menuOnlyKeepsWeatherActive": true, "pausedWallpaperKeepsWeatherActive": true,
                 "unusedCompanionStillExits": true, "weatherFailureVisibleWithOldCache": true,
                 "weatherSuccessAndDisabledStatesStayConcise": true]
+    }
+
+    fileprivate func verifyNextScene() throws -> [String: Any] {
+        func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+            if !condition() { throw MenuSmokeFailure(description: message) }
+        }
+        defer { wallpaper.hasRunningPlayback = false }
+        let menu = NSMenu()
+        let action = #selector(advanceWallpaperScene(_:))
+        wallpaper.hasRunningPlayback = false
+        populateMenu(menu)
+        guard let index = menu.items.firstIndex(where: { $0.action == action }), index > 0 else {
+            throw MenuSmokeFailure(description: "next scene item missing")
+        }
+        try require(menu.items[index - 1].action == #selector(toggleWallpaper(_:)),
+                    "next scene is not next to the wallpaper switch")
+        try require(!menu.items[index].isEnabled, "next scene enabled without a running wallpaper")
+        wallpaper.hasRunningPlayback = true
+        populateMenu(menu)
+        try require(menu.items[index].action == action && menu.items[index].isEnabled && menu.items[index].target === self,
+                    "next scene disabled while the wallpaper is running")
+        try require(NSApp.sendAction(action, to: menu.items[index].target, from: menu.items[index]),
+                    "next scene action was not delivered")
+        try require(wallpaper.nextSceneRequests == 1, "next scene did not reach the wallpaper")
+        return ["nextSceneFollowsRunningWallpaper": true]
     }
 
     fileprivate func verifyMenuTracking(showPopups: Bool) throws -> [String: Any] {
@@ -307,6 +334,7 @@ MainActor.assumeIsolated {
             report.merge(try delegate.verifyAccessorySettings()) { _, value in value }
         }
         report.merge(try delegate.verifyWeatherUsage()) { _, value in value }
+        report.merge(try delegate.verifyNextScene()) { _, value in value }
         let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         FileHandle.standardOutput.write(data)
         FileHandle.standardOutput.write(Data([0x0A]))

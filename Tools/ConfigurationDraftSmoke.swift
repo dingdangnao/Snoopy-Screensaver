@@ -27,7 +27,9 @@ enum ConfigurationDraftSmoke {
             $0.itemTitles == SnoopyWeatherProvider.allCases.map(\.title)
         }), let key = views.compactMap({ $0 as? NSSecureTextField }).first,
         let enabled = views.compactMap({ $0 as? NSButton }).first(where: { $0.title == "天气联动" }),
-        let cancel = views.compactMap({ $0 as? NSButton }).first(where: { $0.title == "取消" }) else {
+        let cancel = views.compactMap({ $0 as? NSButton }).first(where: { $0.title == "取消" }),
+        let saverSound = views.first(where: { $0.identifier?.rawValue == "settings.sound.screenSaver" }) as? NSButton,
+        let volume = views.first(where: { $0.identifier?.rawValue == "settings.sound.volume" }) as? NSSlider else {
             throw failure("expected settings controls not found")
         }
         var passed: [String] = []
@@ -55,6 +57,12 @@ enum ConfigurationDraftSmoke {
         try select(.qweather)
         try require(key.stringValue.isEmpty, "new QWeather draft must be empty")
         key.stringValue = "dummy-B"
+        let storedSound = SnoopyPreferences.soundEnabled, storedVolume = SnoopyPreferences.soundVolume
+        try require((saverSound.state == .on) == storedSound && abs(volume.doubleValue - storedVolume) < 0.001,
+                    "sound controls did not load the stored settings")
+        saverSound.state = storedSound ? .off : .on; try perform(saverSound)
+        let draftVolume = storedVolume > 0.5 ? 0.3 : 0.7
+        volume.doubleValue = draftVolume
         layouts.append(try validateLayout(content, name: "qweather", environment: environment))
         passed.append("display_checkboxes_are_vertical_left_aligned_and_controls_fit")
         for _ in 0..<3 {
@@ -89,6 +97,8 @@ enum ConfigurationDraftSmoke {
         try require(window.isVisible && !window.isMiniaturized, "window did not restore")
         try require(window.windowNumber == identity, "restoring replaced the settings window")
         try require(key.stringValue == "dummy-B", "restoring cleared the active draft")
+        try require((saverSound.state == .on) != storedSound && abs(volume.doubleValue - draftVolume) < 0.001,
+                    "restoring cleared the sound drafts")
         layouts.append(try validateLayout(content, name: "restored-qweather", environment: environment))
         try select(.caiyun)
         try require(key.stringValue == "dummy-A", "restoring cleared the inactive draft")
@@ -106,6 +116,10 @@ enum ConfigurationDraftSmoke {
         try select(.qweather)
         try require(key.stringValue.isEmpty, "cancel left a QWeather draft")
         passed.append("cancel_and_reopen_clears_both_drafts")
+        try require((saverSound.state == .on) == storedSound && abs(volume.doubleValue - storedVolume) < 0.001
+                    && SnoopyPreferences.soundEnabled == storedSound && SnoopyPreferences.soundVolume == storedVolume,
+                    "cancel kept or persisted the sound drafts")
+        passed.append("cancel_and_reopen_discards_sound_drafts_without_persisting")
         try perform(cancel)
 
         let output: [String: Any] = [
@@ -134,6 +148,18 @@ enum ConfigurationDraftSmoke {
         let wallpaperFrame = wallpaper.convert(wallpaper.bounds, to: content)
         try require(abs(menuFrame.minX - wallpaperFrame.minX) < 0.5, "display checkboxes are not left aligned")
         try require(wallpaperFrame.maxY < menuFrame.minY, "wallpaper checkbox is not on the following row")
+        guard let sound = controls.first(where: { $0.identifier?.rawValue == "settings.sound.screenSaver" }),
+              let wallpaperSound = controls.first(where: { $0.identifier?.rawValue == "settings.sound.wallpaper" }),
+              let volume = controls.first(where: { $0.identifier?.rawValue == "settings.sound.volume" }) else {
+            throw failure("sound controls are missing")
+        }
+        let soundFrame = sound.convert(sound.bounds, to: content)
+        let wallpaperSoundFrame = wallpaperSound.convert(wallpaperSound.bounds, to: content)
+        let volumeFrame = volume.convert(volume.bounds, to: content)
+        try require(abs(soundFrame.minX - menuFrame.minX) < 0.5 && soundFrame.maxY < wallpaperFrame.minY
+                    && soundFrame.maxX < wallpaperSoundFrame.minX && wallpaperSoundFrame.maxX < volumeFrame.minX
+                    && abs(soundFrame.midY - wallpaperSoundFrame.midY) < 1 && abs(soundFrame.midY - volumeFrame.midY) < 3
+                    && volumeFrame.width >= 200, "sound row is misaligned")
         let visible = controls.filter { !$0.isHiddenOrHasHiddenAncestor }
         for control in visible {
             try require(content.bounds.insetBy(dx: -0.5, dy: -0.5).contains(control.convert(control.bounds, to: content)),

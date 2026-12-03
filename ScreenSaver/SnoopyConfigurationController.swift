@@ -35,7 +35,7 @@ private enum SnoopyLoginItemClient {
                     let result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
                     guard process.terminationStatus == 0, let status = result?["status"] as? String else {
                         throw NSError(domain: "SNOOPY", code: Int(process.terminationStatus),
-                                      userInfo: [NSLocalizedDescriptionKey: result?["errorTitle"] as? String ?? "开机启动设置失败"])
+                                      userInfo: [NSLocalizedDescriptionKey: result?["errorTitle"] as? String ?? L("开机启动设置失败")])
                     }
                     continuation.resume(returning: status)
                 } catch { continuation.resume(throwing: error) }
@@ -83,8 +83,8 @@ private final class SnoopySettingsCardView: NSView {
 final class SnoopySettingsHandoffController: NSObject, NSWindowDelegate {
     private let panel: NSWindow
     private let spinner = NSProgressIndicator()
-    private let openButton = NSButton(title: "打开设置", target: nil, action: nil)
-    private let closeButton = NSButton(title: "关闭", target: nil, action: nil)
+    private let openButton = NSButton(title: L("打开设置"), target: nil, action: nil)
+    private let closeButton = NSButton(title: L("关闭"), target: nil, action: nil)
     private var presentationObservers: [NSObjectProtocol] = []
     private var timeout: DispatchWorkItem?
     private var isArmed = false
@@ -97,12 +97,12 @@ final class SnoopySettingsHandoffController: NSObject, NSWindowDelegate {
         panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 112),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
-        panel.title = "SNOOPY 设置"
+        panel.title = L("SNOOPY 设置")
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.delegate = self
         panel.contentView = SnoopyConfigurationBackgroundView(frame: panel.contentView?.bounds ?? .zero)
-        let title = NSTextField(labelWithString: "SNOOPY 设置")
+        let title = NSTextField(labelWithString: L("SNOOPY 设置"))
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -213,25 +213,28 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
     private let usageID = UUID().uuidString
     private var stateObserver: NSObjectProtocol?
     private var usageHeartbeat: Timer?
-    private let enabledButton = NSButton(checkboxWithTitle: "天气联动", target: nil, action: nil)
+    private let enabledButton = NSButton(checkboxWithTitle: L("天气联动"), target: nil, action: nil)
     private let providerPopup = NSPopUpButton()
     private let keyField = NSSecureTextField(string: "")
     private let hostField = NSTextField(string: "")
-    private let autoLocationButton = NSButton(checkboxWithTitle: "跟随系统位置", target: nil, action: nil)
+    private let autoLocationButton = NSButton(checkboxWithTitle: L("跟随系统位置"), target: nil, action: nil)
     private let cityField = NSTextField(string: "")
     private let frequencyPopup = NSPopUpButton()
-    private let menuButton = NSButton(checkboxWithTitle: "显示菜单栏图标", target: nil, action: nil)
-    private let wallpaperButton = NSButton(checkboxWithTitle: "动态桌面", target: nil, action: nil)
-    private let unifiedDisplaysButton = NSButton(checkboxWithTitle: "统一显示器", target: nil, action: nil)
-    private let loginItemButton = NSButton(checkboxWithTitle: "开机启动", target: nil, action: nil)
-    private let loginSettingsButton = NSButton(title: "登录项设置…", target: nil, action: nil)
-    private let quitButton = NSButton(title: "退出 SNOOPY", target: nil, action: nil)
+    private let menuButton = NSButton(checkboxWithTitle: L("显示菜单栏图标"), target: nil, action: nil)
+    private let wallpaperButton = NSButton(checkboxWithTitle: L("动态桌面"), target: nil, action: nil)
+    private let unifiedDisplaysButton = NSButton(checkboxWithTitle: L("统一显示器"), target: nil, action: nil)
+    private let soundButton = NSButton(checkboxWithTitle: L("屏保声音"), target: nil, action: nil)
+    private let wallpaperSoundButton = NSButton(checkboxWithTitle: L("动态桌面声音"), target: nil, action: nil)
+    private let volumeSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let loginItemButton = NSButton(checkboxWithTitle: L("开机启动"), target: nil, action: nil)
+    private let loginSettingsButton = NSButton(title: L("登录项设置…"), target: nil, action: nil)
+    private let quitButton = NSButton(title: L("退出 SNOOPY"), target: nil, action: nil)
     private let statusLabel = NSTextField(labelWithString: "")
     private let locationLabel = NSTextField(labelWithString: "")
-    private let saveButton = NSButton(title: "保存", target: nil, action: nil)
-    private let cancelButton = NSButton(title: "取消", target: nil, action: nil)
-    private let refreshButton = NSButton(title: "更新天气", target: nil, action: nil)
-    private let locateButton = NSButton(title: "获取位置", target: nil, action: nil)
+    private let saveButton = NSButton(title: L("保存"), target: nil, action: nil)
+    private let cancelButton = NSButton(title: L("取消"), target: nil, action: nil)
+    private let refreshButton = NSButton(title: L("更新天气"), target: nil, action: nil)
+    private let locateButton = NSButton(title: L("获取位置"), target: nil, action: nil)
     private var keyRow: NSView!
     private var hostRow: NSView!
     private var cityRow: NSView!
@@ -287,11 +290,14 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         stack.spacing = spacing
         return stack
     }
+    /// One column for every row title, as wide as the longest title in the current language.
+    private lazy var rowLabelWidth: CGFloat = [L("天气平台"), L("更新频率"), L("城市"), L("API Key"), L("API Host"), L("Token")]
+        .reduce(78) { max($0, ceil(NSTextField(labelWithString: $1).intrinsicContentSize.width)) }
     private func row(_ text: String, _ control: NSView) -> NSView {
         let label = NSTextField(labelWithString: text)
         label.textColor = .secondaryLabelColor
         let stack = horizontal([label, control])
-        label.widthAnchor.constraint(equalToConstant: 78).isActive = true
+        label.widthAnchor.constraint(equalToConstant: rowLabelWidth).isActive = true
         control.setContentHuggingPriority(.defaultLow, for: .horizontal)
         return stack
     }
@@ -324,7 +330,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         let icon = NSImageView(image: NSImage(systemSymbolName: "folder", accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = .secondaryLabelColor
         icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 36, weight: .light)
-        let message = NSTextField(labelWithString: "请将素材包放入到目录中")
+        let message = NSTextField(labelWithString: L("请将素材包放入到目录中"))
         message.font = .systemFont(ofSize: 17, weight: .semibold)
         message.alignment = .center
         let path = NSTextField(wrappingLabelWithString: AssetPackSupport.runtimeRoot.path)
@@ -333,7 +339,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         path.alignment = .center
         path.isSelectable = true
         path.setContentCompressionResistancePriority(.required, for: .vertical)
-        let openAssets = NSButton(title: "打开目录", target: self, action: #selector(openAssets(_:)))
+        let openAssets = NSButton(title: L("打开目录"), target: self, action: #selector(openAssets(_:)))
         openAssets.bezelStyle = .rounded
         let stack = NSStackView(views: [icon, message, path, openAssets])
         stack.orientation = .vertical
@@ -354,7 +360,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         return card
     }
     private func buildInterface() {
-        panel.title = "SNOOPY 设置"; panel.isOpaque = true; panel.backgroundColor = .windowBackgroundColor
+        panel.title = L("SNOOPY 设置"); panel.isOpaque = true; panel.backgroundColor = .windowBackgroundColor
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.level = .normal
@@ -362,22 +368,39 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         panel.isExcludedFromWindowsMenu = false
         panel.sharingType = .readOnly
         panel.contentView = SnoopyConfigurationBackgroundView(frame: panel.contentView?.bounds ?? .zero)
-        for button in [enabledButton, autoLocationButton, menuButton, wallpaperButton, unifiedDisplaysButton, loginItemButton] {
+        for button in [enabledButton, autoLocationButton, menuButton, wallpaperButton, unifiedDisplaysButton, loginItemButton,
+                       soundButton, wallpaperSoundButton] {
             button.alignment = .left
         }
+        for button in [wallpaperButton, soundButton, wallpaperSoundButton] {
+            button.target = self; button.action = #selector(changeControls(_:))
+        }
+        soundButton.identifier = NSUserInterfaceItemIdentifier("settings.sound.screenSaver")
+        wallpaperSoundButton.identifier = NSUserInterfaceItemIdentifier("settings.sound.wallpaper")
+        volumeSlider.identifier = NSUserInterfaceItemIdentifier("settings.sound.volume")
+        volumeSlider.isContinuous = true
+        volumeSlider.setAccessibilityLabel(L("音量"))
+        volumeSlider.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let volumeIcon = NSImageView(image: NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: L("音量")) ?? NSImage())
+        volumeIcon.contentTintColor = .secondaryLabelColor
+        volumeIcon.setContentHuggingPriority(.required, for: .horizontal)
+        let soundActions = horizontal([soundButton, wallpaperSoundButton, volumeIcon, volumeSlider])
+        soundActions.setCustomSpacing(6, after: volumeIcon)
         enabledButton.target = self; enabledButton.action = #selector(changeControls(_:))
         autoLocationButton.target = self; autoLocationButton.action = #selector(changeControls(_:))
         providerPopup.addItems(withTitles: SnoopyWeatherProvider.allCases.map(\.title))
         providerPopup.target = self; providerPopup.action = #selector(changeProvider(_:))
-        frequencyPopup.addItems(withTitles: SnoopyPreferences.refreshHourChoices.map { "\($0) 小时" })
-        cityField.placeholderString = "城市"
+        frequencyPopup.addItems(withTitles: SnoopyPreferences.refreshHourChoices.map {
+            $0 == 1 ? L("1 小时") : String(format: L("%ld 小时"), $0)
+        })
+        cityField.placeholderString = L("城市")
         hostField.placeholderString = "xxxxxxxx.qweatherapi.com"
-        keyField.placeholderString = "API Key"
+        keyField.placeholderString = L("API Key")
         for field in [keyField, hostField, cityField] {
             field.bezelStyle = .roundedBezel
             field.font = .systemFont(ofSize: 13)
         }
-        keyRow = row("API Key", keyField); hostRow = row("API Host", hostField); cityRow = row("城市", cityField)
+        keyRow = row(L("API Key"), keyField); hostRow = row(L("API Host"), hostField); cityRow = row(L("城市"), cityField)
         locateButton.target = self; locateButton.action = #selector(locate(_:))
         refreshButton.target = self; refreshButton.action = #selector(refresh(_:))
         loginItemButton.target = self; loginItemButton.action = #selector(changeLoginItem(_:))
@@ -390,6 +413,8 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         let locationActions = horizontal([autoLocationButton, NSView(), locateButton])
         locationLabel.font = .systemFont(ofSize: 12)
         locationLabel.textColor = .secondaryLabelColor; locationLabel.lineBreakMode = .byTruncatingMiddle
+        // Translated status lines can be longer than the row; hovering shows them in full.
+        locationLabel.allowsExpansionToolTips = true; statusLabel.allowsExpansionToolTips = true
         statusLabel.font = .systemFont(ofSize: 12)
         statusLabel.textColor = .secondaryLabelColor; statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -399,12 +424,12 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         cancelButton.target = self; cancelButton.action = #selector(cancel(_:)); cancelButton.keyEquivalent = "\u{1b}"
         saveButton.target = self; saveButton.action = #selector(save(_:)); saveButton.keyEquivalent = "\r"
         for button in [saveButton, cancelButton, refreshButton, locateButton, loginSettingsButton] { button.bezelStyle = .rounded }
-        displaySection = section("显示", identifier: "settings.display", rows: [
-            menuButton, wallpaperButton, unifiedDisplaysButton, loginActions,
+        displaySection = section(L("显示与声音"), identifier: "settings.display", rows: [
+            menuButton, wallpaperButton, unifiedDisplaysButton, loginActions, soundActions,
         ])
-        weatherSection = section("天气", identifier: "settings.weather", rows: [
-            enabledButton, row("天气平台", providerPopup), keyRow, hostRow,
-            row("更新频率", frequencyPopup), locationActions, cityRow, locationLabel, weatherActions,
+        weatherSection = section(L("天气"), identifier: "settings.weather", rows: [
+            enabledButton, row(L("天气平台"), providerPopup), keyRow, hostRow,
+            row(L("更新频率"), frequencyPopup), locationActions, cityRow, locationLabel, weatherActions,
         ])
         missingAssetsSection = buildMissingAssetsSection()
         assetSpinner.style = .spinning
@@ -434,7 +459,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         artwork.layer?.masksToBounds = true
         artwork.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(artwork)
-        let title = NSTextField(labelWithString: "SNOPPY ScreenSaver")
+        let title = NSTextField(labelWithString: "SNOOPY ScreenSaver")
         title.identifier = NSUserInterfaceItemIdentifier("settings.productName")
         title.font = .systemFont(ofSize: 18, weight: .semibold)
         let sourceInfo = sourceImage.deletingLastPathComponent().deletingLastPathComponent()
@@ -570,13 +595,16 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         menuButton.state = SnoopyPreferences.menuBarIconVisible ? .on : .off
         wallpaperButton.state = SnoopyPreferences.wallpaperEnabled ? .on : .off
         unifiedDisplaysButton.state = SnoopyPreferences.unifiedDisplaysEnabled ? .on : .off
+        soundButton.state = SnoopyPreferences.soundEnabled ? .on : .off
+        wallpaperSoundButton.state = SnoopyPreferences.wallpaperSoundEnabled ? .on : .off
+        volumeSlider.doubleValue = SnoopyPreferences.soundVolume
         loginItemEdited = false
         refreshLoginItem()
         keyField.stringValue = ""; updateKeyPlaceholder(); updateStatus(); updateEnabledState()
         refreshAssetAvailability()
     }
     private func updateKeyPlaceholder() {
-        let title = selectedProvider == .caiyun ? "Token" : "API Key"
+        let title = selectedProvider == .caiyun ? L("Token") : L("API Key")
         ((keyRow as? NSStackView)?.arrangedSubviews.first as? NSTextField)?.stringValue = title
         credentialQueryGeneration += 1
         credentialCheckTask?.cancel()
@@ -588,7 +616,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
             let readable = (try? await SnoopyCompanionBridge.credentialIsReadable(provider: provider.rawValue)) == true
             guard !Task.isCancelled, let self, self.credentialQueryGeneration == generation,
                   self.selectedProvider == provider else { return }
-            self.keyField.placeholderString = readable ? "已保存" : title
+            self.keyField.placeholderString = readable ? L("已保存") : title
             self.credentialCheckTask = nil
         }
     }
@@ -601,7 +629,8 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
             hostField.stringValue = loadedQWeatherHost
         }
         statusLabel.stringValue = SnoopyPreferences.weatherStatus
-        locationLabel.stringValue = SnoopyPreferences.weatherLocation().map { "所在地 · \($0.name)" } ?? "所在地 · 未设置"
+        locationLabel.stringValue = SnoopyPreferences.weatherLocation().map { String(format: L("所在地 · %@"), $0.name) }
+            ?? L("所在地 · 未设置")
     }
     @objc private func changeProvider(_ sender: Any?) {
         keyDrafts[displayedProvider] = keyField.stringValue
@@ -646,10 +675,14 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         panel.standardWindowButton(.closeButton)?.isEnabled = !busy
         enabledButton.isEnabled = !busy; menuButton.isEnabled = !busy; wallpaperButton.isEnabled = !busy
         unifiedDisplaysButton.isEnabled = !busy
+        // The wallpaper's sound follows the wallpaper draft; its own choice is kept.
+        let wallpaperSound = wallpaperButton.state == .on && wallpaperSoundButton.state == .on
+        soundButton.isEnabled = !busy; wallpaperSoundButton.isEnabled = !busy && wallpaperButton.state == .on
+        volumeSlider.isEnabled = !busy && (soundButton.state == .on || wallpaperSound)
         loginItemButton.isEnabled = !busy && ["enabled", "notRegistered", "notFound", "requiresApproval"].contains(loginItemStatus ?? "")
         loginSettingsButton.isEnabled = !busy
         quitButton.isEnabled = !busy
-        quitButton.attributedTitle = NSAttributedString(string: "退出 SNOOPY", attributes: [
+        quitButton.attributedTitle = NSAttributedString(string: L("退出 SNOOPY"), attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
             .foregroundColor: busy ? NSColor.disabledControlTextColor : NSColor.systemRed,
         ])
@@ -662,7 +695,8 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
                 // Keep every control on screen when the selected weather service
                 // adds rows. The artwork always keeps its original aspect ratio.
                 let bodyHeight = stack.fittingSize.height - headerHeight.constant + 105
-                let chrome = panel.frame.height - (panel.contentView?.bounds.height ?? 0)
+                // Mid-layout the content view can already be taller than the frame.
+                let chrome = panel.frame.height - panel.contentRect(forFrameRect: panel.frame).height
                 let room = screen.visibleFrame.height - chrome - 24 - bodyHeight
                 headerHeight.constant = max(40, min(160, room))
                 panel.contentView?.layoutSubtreeIfNeeded()
@@ -730,6 +764,8 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
         let city = cityField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let showMenu = menuButton.state == .on, wallpaper = wallpaperButton.state == .on
         let unifiedDisplays = unifiedDisplaysButton.state == .on
+        let sound = soundButton.state == .on, wallpaperSound = wallpaperSoundButton.state == .on
+        let volume = volumeSlider.doubleValue
         let loginItemChange = loginItemEdited ? (loginItemButton.state == .on) : nil
         Task {
             do {
@@ -750,9 +786,12 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate {
                 SnoopyPreferences.menuBarIconVisible = showMenu
                 SnoopyPreferences.wallpaperEnabled = wallpaper
                 SnoopyPreferences.unifiedDisplaysEnabled = unifiedDisplays
+                SnoopyPreferences.soundEnabled = sound
+                SnoopyPreferences.wallpaperSoundEnabled = wallpaperSound
+                SnoopyPreferences.soundVolume = volume
                 SnoopyPreferences.defaults.synchronize()
                 SnoopyCompanionBridge.send(command: command ?? "preferencesChanged")
-                if let command { statusLabel.stringValue = command == "locate" ? "正在定位…" : "正在更新…" }
+                if let command { statusLabel.stringValue = command == "locate" ? L("正在定位…") : L("正在更新…") }
                 keyDrafts.removeAll(); keyField.stringValue = ""; updateKeyPlaceholder(); busy = false; updateEnabledState()
                 if close && loginItemStatus != "requiresApproval" { finish(returnCode: .OK) }
             } catch {

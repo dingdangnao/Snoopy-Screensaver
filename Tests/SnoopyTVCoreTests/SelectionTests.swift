@@ -400,42 +400,70 @@ final class SelectionTests: XCTestCase {
         XCTAssertTrue(fourByThree.contains(fourByThreeFit))
     }
 
+    func testActiveVideoCoversEveryDisplayShape() {
+        let shapes = [CGSize(width: 1920, height: 1080), CGSize(width: 1512, height: 982), CGSize(width: 1024, height: 768),
+                      CGSize(width: 3440, height: 1440), CGSize(width: 5120, height: 1440), CGSize(width: 1080, height: 1920)]
+        for size in shapes {
+            let bounds = CGRect(origin: .zero, size: size)
+            let viewport = SpritePlacementResolver.activeVideoViewport(in: bounds)
+            XCTAssertTrue(viewport.insetBy(dx: -0.001, dy: -0.001).contains(bounds), "\(size)")
+            XCTAssertEqual(viewport.width / viewport.height, 16.0 / 9.0, accuracy: 0.0001, "\(size)")
+            XCTAssertEqual(viewport.midX, bounds.midX, accuracy: 0.001, "\(size)")
+            XCTAssertEqual(viewport.midY, bounds.midY, accuracy: 0.001, "\(size)")
+            // Exactly one axis is cropped, never both.
+            XCTAssertTrue(abs(viewport.width - size.width) < 0.001 || abs(viewport.height - size.height) < 0.001, "\(size)")
+        }
+        XCTAssertEqual(SpritePlacementResolver.activeVideoViewport(in: .zero), .zero)
+    }
+
     func testAllAuthoredCharacterFilenamesAgreeWithPoseMetadata() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let index = try JSONDecoder().decode(
             AssetIndex.self, from: Data(contentsOf: root.appendingPathComponent("Resources/asset-index.json"))
         )
-        let assets = index.assets
-        let additional = assets.filter { $0.kind == "characterAdditionalPose" }
-        let moments = assets.filter { $0.kind == "characterMoment" }
-        let bridges = assets.filter { $0.kind == "characterPoseTransition" }
-        let reactions = assets.filter { $0.kind == "characterReactionTransitionPose" }
-        XCTAssertEqual(additional.count, 31)
-        XCTAssertEqual(moments.count, 42)
-        XCTAssertEqual(bridges.count, 12)
-        XCTAssertEqual(reactions.count, 8)
+        // The index lists the silent generation and the tvOS 27.3 generation
+        // side by side; each alone, and both merged, must form a complete graph.
+        let majors = Dictionary((index.bundles ?? []).map { ($0.name, $0.compatibilityVersion?.major ?? 1) },
+                                uniquingKeysWith: { first, _ in first })
+        let generation: (AssetRecord) -> Int = { $0.bundle.flatMap { majors[$0] } ?? 1 }
+        let newest = Dictionary(index.assets.map { ($0.id, generation($0)) }, uniquingKeysWith: max)
+        let inventories: [(name: String, assets: [AssetRecord], expected: (additional: Int, moments: Int))] = [
+            ("silent", index.assets.filter { generation($0) == 1 }, (31, 42)),
+            ("sound", index.assets.filter { generation($0) == 4 }, (18, 19)),
+            ("merged", index.assets.filter { generation($0) == newest[$0.id] }, (33, 46)),
+        ]
+        for (name, assets, expected) in inventories {
+            let additional = assets.filter { $0.kind == "characterAdditionalPose" }
+            let moments = assets.filter { $0.kind == "characterMoment" }
+            let bridges = assets.filter { $0.kind == "characterPoseTransition" }
+            let reactions = assets.filter { $0.kind == "characterReactionTransitionPose" }
+            XCTAssertEqual(additional.count, expected.additional, name)
+            XCTAssertEqual(moments.count, expected.moments, name)
+            XCTAssertEqual(bridges.count, 12, name)
+            XCTAssertEqual(reactions.count, 8, name)
 
-        func shortPose(_ id: String?) -> String { id?.split(separator: "_").last.map(String.init) ?? "" }
-        for asset in additional {
-            let names = asset.sprites.compactMap(\.assetBaseName)
-            XCTAssertTrue(names.contains { $0.contains("Intro_From_\(shortPose(asset.startCharacterBasePoseID))") }, asset.id)
-            XCTAssertTrue(names.contains { $0.contains("Outro_To_\(shortPose(asset.endCharacterBasePoseID))") }, asset.id)
-        }
-        for asset in moments + bridges {
-            XCTAssertTrue(asset.id.contains("\(shortPose(asset.startCharacterBasePoseID))_To_\(shortPose(asset.endCharacterBasePoseID))"), asset.id)
-        }
-        XCTAssertEqual(reactions.filter { $0.phase?.kind == "enter" }.count, 4)
-        XCTAssertEqual(reactions.filter { $0.phase?.kind == "exit" }.count, 4)
-        let graph = PlaybackGraph(assets: assets)
-        let baseIDs = assets.filter { $0.kind == "characterBasePose" }.map(\.id)
-        for start in baseIDs {
-            XCTAssertNotNil(graph.idleExitSequence(from: start), start)
-            for action in additional + moments {
-                XCTAssertNotNil(graph.actionSequence(currentPoseID: start, target: action), "\(start) -> \(action.id)")
+            func shortPose(_ id: String?) -> String { id?.split(separator: "_").last.map(String.init) ?? "" }
+            for asset in additional {
+                let names = asset.sprites.compactMap(\.assetBaseName)
+                XCTAssertTrue(names.contains { $0.contains("Intro_From_\(shortPose(asset.startCharacterBasePoseID))") }, asset.id)
+                XCTAssertTrue(names.contains { $0.contains("Outro_To_\(shortPose(asset.endCharacterBasePoseID))") }, asset.id)
             }
+            for asset in moments + bridges {
+                XCTAssertTrue(asset.id.contains("\(shortPose(asset.startCharacterBasePoseID))_To_\(shortPose(asset.endCharacterBasePoseID))"), asset.id)
+            }
+            XCTAssertEqual(reactions.filter { $0.phase?.kind == "enter" }.count, 4)
+            XCTAssertEqual(reactions.filter { $0.phase?.kind == "exit" }.count, 4)
+            let graph = PlaybackGraph(assets: assets)
+            let baseIDs = assets.filter { $0.kind == "characterBasePose" }.map(\.id)
+            for start in baseIDs {
+                XCTAssertNotNil(graph.idleExitSequence(from: start), start)
+                for action in additional + moments {
+                    XCTAssertNotNil(graph.actionSequence(currentPoseID: start, target: action), "\(start) -> \(action.id)")
+                }
+            }
+            for target in baseIDs { XCTAssertNotNil(graph.idleEntrySequence(to: target), target) }
         }
-        for target in baseIDs { XCTAssertNotNil(graph.idleEntrySequence(to: target), target) }
     }
 
     func testSessionBagDoesNotRepeatBeforeExhaustionAndLoopRangeIsFiveToTen() {

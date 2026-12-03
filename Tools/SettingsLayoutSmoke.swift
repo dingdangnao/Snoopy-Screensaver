@@ -5,6 +5,17 @@ import ObjectiveC
 /// Compiles with the core sources, CompanionBridge and the configuration controller.
 /// Only provider/toggle drafts and Cancel are invoked; no credential, weather,
 /// login-item, directory-opening, or persistence action is dispatched.
+/// SNOOPY_SMOKE_VISIBLE_HEIGHT audits the layout for a shorter display.
+private var simulatedVisibleHeight: CGFloat?
+extension NSScreen {
+    /// Exchanged with `visibleFrame` in this process only.
+    @objc dynamic var settingsSmokeVisibleFrame: NSRect {
+        var frame = settingsSmokeVisibleFrame
+        if let limit = simulatedVisibleHeight, frame.height > limit { frame.size.height = limit }
+        return frame
+    }
+}
+
 @main
 @MainActor
 enum SettingsLayoutSmoke {
@@ -24,6 +35,15 @@ enum SettingsLayoutSmoke {
         defer { SnoopyPreferences.defaults.removePersistentDomain(forName: suite) }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        if let limit = environment["SNOOPY_SMOKE_VISIBLE_HEIGHT"].flatMap(Double.init) {
+            guard let original = class_getInstanceMethod(NSScreen.self, #selector(getter: NSScreen.visibleFrame)),
+                  let replacement = class_getInstanceMethod(NSScreen.self, #selector(getter: NSScreen.settingsSmokeVisibleFrame)),
+                  NSScreen.screens.allSatisfy({ $0.visibleFrame.height >= limit }) else {
+                throw failure("the requested visible screen height cannot be simulated on this display")
+            }
+            simulatedVisibleHeight = limit
+            method_exchangeImplementations(original, replacement)
+        }
         let appearance = environment["SNOOPY_SMOKE_APPEARANCE"] == "dark" ? "dark" : "light"
         app.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
         let controller = SnoopyConfigurationController()
@@ -68,7 +88,7 @@ enum SettingsLayoutSmoke {
         }) else { throw failure("project link is missing from the header") }
         try verifyProjectLink(projectButton)
         checks.append("github_button_dispatches_the_exact_project_url_without_persisting")
-        let openDirectory = try button("打开目录")
+        let openDirectory = try button(L("打开目录"))
         try require(loading.isHiddenOrHasHiddenAncestor, "asset availability did not finish loading")
         try require(assets.isHiddenOrHasHiddenAncestor == (expected == "ready"), "asset section does not match the actual pack state")
         try require(display.isHiddenOrHasHiddenAncestor == (expected == "missing"), "display section does not match pack state")
@@ -77,7 +97,7 @@ enum SettingsLayoutSmoke {
         try require(ancestors(of: openDirectory).contains(where: { $0 === assets }), "directory button is outside the missing-assets section")
         checks.append("asset_availability_selects_exactly_the_requested_settings_state")
 
-        let quit = try button("退出 SNOOPY"), cancel = try button("取消"), save = try button("保存")
+        let quit = try button(L("退出 SNOOPY")), cancel = try button(L("取消")), save = try button(L("保存"))
         for control in [quit, cancel, save] {
             try require(ancestors(of: control).contains(where: { $0 === footer }), "footer action escaped the footer")
         }
@@ -87,13 +107,31 @@ enum SettingsLayoutSmoke {
                     "Quit must use a red visual treatment")
         checks.append("quit_cancel_save_remain_in_the_footer_with_red_quit")
 
-        let refresh = try button("更新天气")
+        let refresh = try button(L("更新天气"))
         try require(ancestors(of: refresh).contains(where: { $0 === weather }), "Update Weather must belong to the weather section")
         checks.append("weather_refresh_is_in_the_weather_section")
 
+        let displayViews = descendants(of: display)
+        guard let saverSound = displayViews.first(where: { $0.identifier?.rawValue == "settings.sound.screenSaver" }) as? NSButton,
+              let wallpaperSound = displayViews.first(where: { $0.identifier?.rawValue == "settings.sound.wallpaper" }) as? NSButton,
+              let volume = displayViews.first(where: { $0.identifier?.rawValue == "settings.sound.volume" }) as? NSSlider,
+              let volumeIcon = displayViews.compactMap({ $0 as? NSImageView }).first(where: { $0.image?.accessibilityDescription == L("音量") }) else {
+            throw failure("sound controls are missing from the display section")
+        }
+        try require(displayViews.contains { ($0 as? NSTextField)?.stringValue == L("显示与声音") }
+                    && !descendants(of: content).contains { $0.identifier?.rawValue == "settings.sound" },
+                    "sound must share the retitled display section instead of adding a section")
+        try require(saverSound.title == L("屏保声音") && wallpaperSound.title == L("动态桌面声音")
+                    && volumeIcon.image?.isValid == true && volume.accessibilityLabel() == L("音量")
+                    && volume.minValue == 0 && volume.maxValue == 1 && volume.isContinuous,
+                    "sound toggles or the volume slider are mislabelled or misconfigured")
+        try require(saverSound.state == .on && wallpaperSound.state == .off && volume.doubleValue == 1,
+                    "untouched sound settings did not load their defaults")
+        checks.append("sound_toggles_and_volume_slider_share_the_display_section")
+
         if expected == "missing" {
             let labels = descendants(of: assets).compactMap { $0 as? NSTextField }
-            try require(labels.contains { $0.stringValue == "请将素材包放入到目录中" }, "missing-assets instruction is absent")
+            try require(labels.contains { $0.stringValue == L("请将素材包放入到目录中") }, "missing-assets instruction is absent")
             try require(labels.contains { $0.stringValue == pack }, "missing-assets path does not point at the active destination")
             try require(!save.isEnabled, "Save must not offer unavailable scene settings")
             layouts.append(try validateLayout(content, footer: footer, name: "missing-\(appearance)", outputDirectory: outputDirectory))
@@ -139,10 +177,10 @@ enum SettingsLayoutSmoke {
                     $0.itemTitles == SnoopyWeatherProvider.allCases.map(\.title)
                 }), let key = views.compactMap({ $0 as? NSSecureTextField }).first,
                 let host = views.compactMap({ $0 as? NSTextField }).first(where: { $0.placeholderString == "xxxxxxxx.qweatherapi.com" }),
-                let city = views.compactMap({ $0 as? NSTextField }).first(where: { $0.placeholderString == "城市" }) else {
+                let city = views.compactMap({ $0 as? NSTextField }).first(where: { $0.placeholderString == L("城市") }) else {
                     throw failure("recovered settings inputs are missing")
                 }
-                let enabled = try button("天气联动"), automatic = try button("跟随系统位置"), menu = try button("显示菜单栏图标")
+                let enabled = try button(L("天气联动")), automatic = try button(L("跟随系统位置")), menu = try button(L("显示菜单栏图标"))
                 enabled.state = .on; try perform(enabled)
                 provider.selectItem(at: SnoopyWeatherProvider.allCases.firstIndex(of: .qweather)!)
                 try perform(provider)
@@ -150,6 +188,8 @@ enum SettingsLayoutSmoke {
                 host.stringValue = "layout-test.qweatherapi.com"
                 city.stringValue = "测试城市"
                 menu.state = .off
+                saverSound.state = .off; try perform(saverSound)
+                volume.doubleValue = 0.4
                 automatic.state = .off; try perform(automatic)
                 try removeFixture()
                 controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
@@ -160,6 +200,7 @@ enum SettingsLayoutSmoke {
                 try awaitState(true)
                 try require(key.stringValue == "dummy-layout-credential" && host.stringValue == "layout-test.qweatherapi.com" && city.stringValue == "测试城市"
                             && menu.state == .off && automatic.state == .off
+                            && saverSound.state == .off && abs(volume.doubleValue - 0.4) < 0.001
                             && provider.indexOfSelectedItem == SnoopyWeatherProvider.allCases.firstIndex(of: .qweather),
                             "asset detection replaced settings drafts")
                 layouts.append(try validateLayout(content, footer: footer, name: "recovered-\(appearance)-preserved-drafts", outputDirectory: outputDirectory))
@@ -171,10 +212,10 @@ enum SettingsLayoutSmoke {
             guard let provider = controls.compactMap({ $0 as? NSPopUpButton }).first(where: {
                 $0.itemTitles == SnoopyWeatherProvider.allCases.map(\.title)
             }) else { throw failure("weather provider control is missing") }
-            let enabled = try button("天气联动")
+            let enabled = try button(L("天气联动"))
             enabled.state = .on
             try perform(enabled)
-            let autoLocation = try button("跟随系统位置")
+            let autoLocation = try button(L("跟随系统位置"))
             for value in SnoopyWeatherProvider.allCases {
                 provider.selectItem(at: SnoopyWeatherProvider.allCases.firstIndex(of: value)!)
                 try perform(provider)
@@ -187,6 +228,35 @@ enum SettingsLayoutSmoke {
                 }
             }
             checks.append("all_weather_providers_and_location_modes_fit_without_overlaps")
+            func frame(_ view: NSView) -> NSRect { view.convert(view.bounds, to: content) }
+            let menuFrame = frame(try button(L("显示菜单栏图标"))), loginFrame = frame(try button(L("开机启动")))
+            let saverFrame = frame(saverSound), wallpaperSoundFrame = frame(wallpaperSound)
+            let iconFrame = frame(volumeIcon), volumeFrame = frame(volume)
+            guard let card = saverSound.superview?.superview?.superview else { throw failure("sound row is outside the display card") }
+            try require(abs(saverFrame.minX - menuFrame.minX) < 0.5 && saverFrame.maxY < loginFrame.minY
+                        && frame(display).minY < saverFrame.minY,
+                        "sound row is not the last, left-aligned row of the display section")
+            try require(saverFrame.maxX < wallpaperSoundFrame.minX && wallpaperSoundFrame.maxX < iconFrame.minX
+                        && iconFrame.maxX <= volumeFrame.minX + 0.5
+                        && [wallpaperSoundFrame, iconFrame, volumeFrame].allSatisfy { abs($0.midY - saverFrame.midY) < 3 },
+                        "sound toggles, speaker icon and slider do not share one ordered row")
+            try require(volumeFrame.width >= 200 && abs(volumeFrame.maxX - (frame(card).maxX - 16)) < 0.5
+                        && saverFrame.width >= saverSound.intrinsicContentSize.width - 0.5
+                        && wallpaperSoundFrame.width >= wallpaperSound.intrinsicContentSize.width - 0.5,
+                        "sound row is truncated or the slider does not fill the remaining width")
+            let wallpaper = try button(L("动态桌面"))
+            try require(!wallpaperSound.isEnabled && volume.isEnabled, "wallpaper sound is offered while the wallpaper is off")
+            wallpaper.state = .on; try perform(wallpaper)
+            try require(wallpaperSound.isEnabled, "wallpaper sound stays disabled with the wallpaper on")
+            saverSound.state = .off; try perform(saverSound)
+            try require(!volume.isEnabled, "volume remains active with both sounds off")
+            wallpaperSound.state = .on; try perform(wallpaperSound)
+            try require(volume.isEnabled, "volume stays disabled with wallpaper sound on")
+            wallpaper.state = .off; try perform(wallpaper)
+            try require(!wallpaperSound.isEnabled && wallpaperSound.state == .on && !volume.isEnabled,
+                        "wallpaper sound does not follow the wallpaper draft")
+            volume.doubleValue = 0.4
+            checks.append("sound_row_ends_the_display_section_fits_and_follows_drafts")
             if environment["SNOOPY_SMOKE_PASTE"] == "1" {
                 provider.selectItem(at: SnoopyWeatherProvider.allCases.firstIndex(of: .qweather)!)
                 try perform(provider)
@@ -194,7 +264,7 @@ enum SettingsLayoutSmoke {
                 let textFields = controls.compactMap { $0 as? NSTextField }
                 guard let key = textFields.first(where: { $0 is NSSecureTextField }),
                       let host = textFields.first(where: { $0.placeholderString == "xxxxxxxx.qweatherapi.com" }),
-                      let city = textFields.first(where: { $0.placeholderString == "城市" }) else {
+                      let city = textFields.first(where: { $0.placeholderString == L("城市") }) else {
                     throw failure("paste test inputs are missing")
                 }
                 try verifyPaste(in: [key, host, city], window: window)
@@ -243,7 +313,7 @@ enum SettingsLayoutSmoke {
             guard let control = visible.compactMap({ $0 as? NSButton }).first(where: { $0.title == title }) else { throw failure("missing footer button") }
             return control.convert(control.bounds, to: content)
         }
-        let quit = try frame("退出 SNOOPY"), cancel = try frame("取消"), save = try frame("保存")
+        let quit = try frame(L("退出 SNOOPY")), cancel = try frame(L("取消")), save = try frame(L("保存"))
         let footerFrame = footer.convert(footer.bounds, to: content)
         try require(quit.maxX < cancel.minX && cancel.maxX < save.minX, "\(name): footer action order is incorrect")
         try require(abs(quit.midY - cancel.midY) < 2 && abs(save.midY - cancel.midY) < 2, "\(name): footer actions are vertically misaligned")
@@ -283,8 +353,8 @@ enum SettingsLayoutSmoke {
               let project = headerViews.first(where: { $0.identifier?.rawValue == "settings.github" }) as? NSButton else {
             throw failure("\(name): header title, version or project link is absent")
         }
-        let expectedVersion = ProcessInfo.processInfo.environment["SNOOPY_SMOKE_EXPECTED_VERSION"] ?? "1.1"
-        try require(title.stringValue == "SNOPPY ScreenSaver", "\(name): product title spelling differs from the requested title")
+        let expectedVersion = ProcessInfo.processInfo.environment["SNOOPY_SMOKE_EXPECTED_VERSION"] ?? "2.0.001"
+        try require(title.stringValue == "SNOOPY ScreenSaver", "\(name): product title spelling differs from the requested title")
         try require(version.stringValue == "v" + expectedVersion, "\(name): displayed version is incorrect")
         // AppKit may retain its default internal cell title for an image-only
         // button; imagePosition determines whether any title is rendered.
@@ -351,7 +421,7 @@ enum SettingsLayoutSmoke {
         try require(goldPixels > 10 && whitePixels > 3 && blackPixels > 3,
                     "\(name): header image properties exist but the original artwork did not render")
 
-        guard let quitControl = visible.compactMap({ $0 as? NSButton }).first(where: { $0.title == "退出 SNOOPY" }),
+        guard let quitControl = visible.compactMap({ $0 as? NSButton }).first(where: { $0.title == L("退出 SNOOPY") }),
               let quitBitmap = quitControl.bitmapImageRepForCachingDisplay(in: quitControl.bounds) else {
             throw failure("could not inspect Quit rendering")
         }
@@ -375,6 +445,8 @@ enum SettingsLayoutSmoke {
         let screenshot = root.appendingPathComponent(name + ".png")
         try png.write(to: screenshot, options: .atomic)
         return ["name": name, "width": content.bounds.width, "height": content.bounds.height,
+                "windowHeight": content.window?.frame.height ?? 0,
+                "visibleScreenHeight": content.window?.screen?.visibleFrame.height ?? 0,
                 "visibleControlCount": visible.count, "footerBottomInset": footerFrame.minY,
                 "quitRedPixelCount": redPixels,
                 "headerHeight": artwork.bounds.height, "headerAspectRatio": renderedRatio,

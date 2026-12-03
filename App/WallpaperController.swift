@@ -75,6 +75,15 @@ final class WallpaperController {
 
     var hasRunningPlayback: Bool { surfaces.values.contains(where: \.playing) }
 
+    /// Every display is asked; with Unified Displays only the leading view
+    /// acts and the others follow its shared decisions.
+    func advanceToNextScene() {
+        let selector = NSSelectorFromString("advanceToNextScene")
+        for surface in surfaces.values where surface.playing {
+            if let saver = surface.saver, saver.responds(to: selector) { saver.perform(selector) }
+        }
+    }
+
     func makeConfigurationView() throws -> ScreenSaverView {
         let type = try loadSaverType()
         guard let view = type.init(frame: NSRect(x: 0, y: 0, width: 640, height: 360), isPreview: true) else {
@@ -209,7 +218,7 @@ final class WallpaperController {
                     surface.saver?.startAnimation()
                     surface.playing = true
                     errorTitle = nil
-                } catch { errorTitle = "壁纸加载失败" }
+                } catch { errorTitle = L("壁纸加载失败") }
             } else if !visible && surface.playing {
                 surface.saver?.stopAnimation()
                 surface.playing = false

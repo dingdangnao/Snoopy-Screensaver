@@ -8,10 +8,10 @@ public enum IndexStoreError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidSchema(let version): return "Unsupported Snoopy asset-index schema: \(version)"
-        case .missingIndex(let url): return "Snoopy asset-index.json not found at \(url.path)"
-        case .invalidAssetPath(let path): return "Invalid asset path in index: \(path)"
-        case .noPlayableAssets: return "No playable Snoopy assets were found"
+        case .invalidSchema(let version): return String(format: L("不支持的素材索引版本：%ld"), version)
+        case .missingIndex(let url): return String(format: L("未找到素材索引：%@"), url.path)
+        case .invalidAssetPath(let path): return String(format: L("素材索引中的路径无效：%@"), path)
+        case .noPlayableAssets: return L("未找到可播放的素材")
         }
     }
 }
@@ -46,7 +46,36 @@ public struct AssetStore: Sendable {
         } else {
             self.assetsRoot = indexURL.deletingLastPathComponent().appendingPathComponent("assets", isDirectory: true)
         }
-        self.index = decoded
+        self.index = Self.installedGeneration(of: decoded, assetsRoot: self.assetsRoot)
+    }
+
+    /// One index describes every known bundle of both asset generations. A
+    /// pack may hold any subset of them, so records of bundles that are not
+    /// installed are dropped, and where the silent `idlechara_bundle*` and
+    /// the tvOS 27.3 `BDL_*` generation both ship an ID the newer copy wins.
+    /// Copies within one generation (seasonal bundles) are kept as authored.
+    static func installedGeneration(of index: AssetIndex, assetsRoot: URL) -> AssetIndex {
+        var installedBundles: [String: Bool] = [:]
+        let installed = index.assets.filter { asset in
+            guard let bundle = asset.bundle, !bundle.isEmpty, !bundle.contains("/") else { return true }
+            if let known = installedBundles[bundle] { return known }
+            var isDirectory: ObjCBool = false
+            let exists = FileManager.default.fileExists(
+                atPath: assetsRoot.appendingPathComponent(bundle).path, isDirectory: &isDirectory
+            ) && isDirectory.boolValue
+            installedBundles[bundle] = exists
+            return exists
+        }
+        let majors = Dictionary((index.bundles ?? []).map { ($0.name, $0.compatibilityVersion?.major ?? 1) },
+                                uniquingKeysWith: { first, _ in first })
+        let generation: (AssetRecord) -> Int = { $0.bundle.flatMap { majors[$0] } ?? 1 }
+        let newest = installed.reduce(into: [String: Int]()) { result, asset in
+            result[asset.id] = max(result[asset.id] ?? .min, generation(asset))
+        }
+        let assets = installed.filter { generation($0) == newest[$0.id] }
+        guard assets.count != index.assets.count else { return index }
+        return AssetIndex(schemaVersion: index.schemaVersion, assetRoot: index.assetRoot,
+                          assetsRoot: index.assetsRoot, assets: assets, bundles: index.bundles)
     }
 
     public func url(for asset: AssetRecord) throws -> URL {
@@ -71,7 +100,7 @@ public struct AssetStore: Sendable {
 
     public func playableAssets() -> [AssetRecord] {
         index.assets.filter { asset in
-            guard asset.integrity?.valid != false else { return false }
+            guard asset.integrity?.valid != false, !asset.isAudioOnly else { return false }
             if let media = asset.media, !media.isEmpty { return true }
             return asset.sprites.contains { sprite in
                 if let media = sprite.media, !media.isEmpty { return true }

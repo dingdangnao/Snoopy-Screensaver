@@ -28,7 +28,7 @@ enum LoginItemManager {
     static func setEnabled(_ enabled: Bool) throws {
         guard isInstalledApplication else {
             throw NSError(domain: "SNOOPY.LoginItem", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "请先安装 SNOOPY"])
+                          userInfo: [NSLocalizedDescriptionKey: L("请先安装 SNOOPY")])
         }
         let service = SMAppService.mainApp
         if enabled {

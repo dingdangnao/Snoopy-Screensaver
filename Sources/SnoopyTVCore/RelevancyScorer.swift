@@ -22,7 +22,13 @@ public struct RelevancyScorer: Sendable {
         guard let relevancy = asset.relevancyData?.objectValue else { return 0 }
 
         var score = 0
-        if case .array(let info) = relevancy["info"] {
+        if case .array(let authored) = relevancy["info"] {
+            // `sceneLocation` and `specialCharacteristic` describe the asset
+            // for other assets' dependencies; they are not conditions on it.
+            let info = authored.filter { candidate in
+                guard let clauses = candidate.objectValue, !clauses.isEmpty else { return true }
+                return !clauses.keys.allSatisfy(Self.descriptiveKeys.contains)
+            }
             // Empty info is the model's generic/default candidate, not an
             // impossible condition. tvOS keeps these in the selection pool
             // and boosts matching non-empty entries above them.
@@ -41,6 +47,25 @@ public struct RelevancyScorer: Sendable {
         }
         score += dependencyBoost(asset, context: context)
         return score
+    }
+
+    static let descriptiveKeys: Set<String> = ["sceneLocation", "specialCharacteristic"]
+
+    /// Ambient beds combine their tags conjunctively across kinds: a
+    /// `spring`/`summer` + `morning`/`afternoon` bed needs one match of each
+    /// kind, plus the location dependency on the mounted IdleScene.
+    public func matchesEveryKind(_ asset: AssetRecord, context: SelectionContext) -> Bool {
+        guard asset.integrity?.valid != false,
+              dependenciesMatch(asset, context: context),
+              exclusionsMatch(asset, context: context) else { return false }
+        guard case .array(let info)? = asset.relevancyData?.objectValue?["info"] else { return true }
+        var matchedByKind: [String: Bool] = [:]
+        for candidate in info {
+            guard let clauses = candidate.objectValue, !clauses.isEmpty else { continue }
+            let kind = clauses.keys.sorted().joined(separator: "+")
+            matchedByKind[kind] = (matchedByKind[kind] ?? false) || matches(clauses, context: context)
+        }
+        return matchedByKind.values.allSatisfy { $0 }
     }
 
     private func matches(_ clauses: [String: JSONValue], context: SelectionContext) -> Bool {
@@ -63,6 +88,10 @@ public struct RelevancyScorer: Sendable {
                 case "calendar": return !context.calendarEvents.isDisjoint(with: expectedValues)
                 case "hourlyEvent": return !context.hourlyEvents.isDisjoint(with: expectedValues)
                 case "moonPhase", "moon": return !context.moonPhases.isDisjoint(with: expectedValues)
+                // An IdleScene's own `sceneLocation` is a tag, not a
+                // condition. It constrains only assets resolved against a
+                // mounted scene (ambient beds), where the context names it.
+                case "sceneLocation": return context.sceneLocation.map(expectedValues.contains) ?? true
                 default: return true
                 }
             }

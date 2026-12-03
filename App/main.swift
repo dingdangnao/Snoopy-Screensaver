@@ -146,6 +146,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case "stopWallpaper":
                 SnoopyPreferences.wallpaperEnabled = false
                 applyPreferences()
+            case "nextScene": wallpaper.advanceToNextScene()
             case "usageChanged": updateUsage()
             case "diagnostics": break
             default: break
@@ -232,7 +233,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var value = wallpaper.diagnostics()
         value["menuIconVisible"] = statusItem != nil
         value["menuItems"] = statusItem?.menu?.items.count ?? 0
-        value["menuAction"] = wallpaper.enabled ? "停止 Snoopy 壁纸" : "开始 Snoopy 壁纸"
+        value["menuAction"] = wallpaper.enabled ? L("停止 SNOOPY 壁纸") : L("开始 SNOOPY 壁纸")
         value["weatherRefreshing"] = weather.isRefreshing
         value["weatherUsageActive"] = weather.isUsageActive
         if let nextRefresh = weather.nextRefreshAt { value["weatherNextRefreshAt"] = nextRefresh.timeIntervalSince1970 }
@@ -259,48 +260,51 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             $0.matches(provider: SnoopyPreferences.weatherProvider, location: location,
                        configurationIdentifier: SnoopyPreferences.weatherConfigurationIdentifier) ? $0 : nil
         }
-        let place = location?.name ?? "未获取位置"
-        let conditions = Array(Set(snapshot?.schedulingConditions(at: .now).map(Self.conditionTitle) ?? [])).sorted().joined(separator: "、")
-        let weatherText = conditions.isEmpty ? "暂无天气" : conditions
-        let time = snapshot.map { DateFormatter.localizedString(from: $0.fetchedAt ?? $0.observedAt, dateStyle: .short, timeStyle: .short) } ?? "未更新"
-        for title in ["位置：\(place)", "天气：\(weatherText)", "最后更新：\(time)"] {
+        let place = location?.name ?? L("未获取位置")
+        let conditions = Array(Set(snapshot?.schedulingConditions(at: .now).map(Self.conditionTitle) ?? [])).sorted().joined(separator: L("、"))
+        let weatherText = conditions.isEmpty ? L("暂无天气") : conditions
+        let time = snapshot.map { DateFormatter.localizedString(from: $0.fetchedAt ?? $0.observedAt, dateStyle: .short, timeStyle: .short) } ?? L("未更新")
+        for title in [String(format: L("位置：%@"), place), String(format: L("天气：%@"), weatherText),
+                      String(format: L("最后更新：%@"), time)] {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.isEnabled = false
             menu.addItem(item)
         }
-        let weatherStatus = SnoopyPreferences.weatherStatus
-        if SnoopyPreferences.weatherEnabled, !weatherStatus.hasPrefix("已更新"),
-           !["尚未更新", "已关闭", "正在更新…", "正在定位并更新…"].contains(weatherStatus),
-           !weatherStatus.hasSuffix(" · 更新中") {
-            let item = NSMenuItem(title: "更新状态：\(weatherStatus)", action: nil, keyEquivalent: "")
+        let weatherStatus = SnoopyPreferences.weatherStatusMessage
+        if SnoopyPreferences.weatherEnabled, SnoopyWeatherStatus.reportsProblem(weatherStatus) {
+            let item = NSMenuItem(title: String(format: L("更新状态：%@"), weatherStatus.localized), action: nil, keyEquivalent: "")
             item.isEnabled = false
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        let toggle = NSMenuItem(title: wallpaper.enabled ? "停止 Snoopy 壁纸" : "开始 Snoopy 壁纸", action: #selector(toggleWallpaper(_:)), keyEquivalent: "")
+        let toggle = NSMenuItem(title: wallpaper.enabled ? L("停止 SNOOPY 壁纸") : L("开始 SNOOPY 壁纸"), action: #selector(toggleWallpaper(_:)), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)
+        let nextScene = NSMenuItem(title: L("下一个场景"), action: #selector(advanceWallpaperScene(_:)), keyEquivalent: "")
+        nextScene.target = self
+        nextScene.isEnabled = wallpaper.hasRunningPlayback
+        menu.addItem(nextScene)
         if let error = wallpaper.errorTitle {
             let item = NSMenuItem(title: error, action: nil, keyEquivalent: "")
             item.isEnabled = false
             menu.addItem(item)
         }
-        let settings = NSMenuItem(title: "设置…", action: #selector(showSettings(_:)), keyEquivalent: ",")
+        let settings = NSMenuItem(title: L("设置…"), action: #selector(showSettings(_:)), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
-        let loginItem = NSMenuItem(title: "开机启动", action: #selector(toggleLoginItem(_:)), keyEquivalent: "")
+        let loginItem = NSMenuItem(title: L("开机启动"), action: #selector(toggleLoginItem(_:)), keyEquivalent: "")
         loginItem.target = self
         loginItem.state = LoginItemManager.status == "enabled" ? .on
             : (LoginItemManager.status == "requiresApproval" ? .mixed : .off)
         loginItem.isEnabled = LoginItemManager.isInstalledApplication
         menu.addItem(loginItem)
         if LoginItemManager.status == "requiresApproval" {
-            let loginSettings = NSMenuItem(title: "登录项设置…", action: #selector(showLoginItemSettings(_:)), keyEquivalent: "")
+            let loginSettings = NSMenuItem(title: L("登录项设置…"), action: #selector(showLoginItemSettings(_:)), keyEquivalent: "")
             loginSettings.target = self
             menu.addItem(loginSettings)
         }
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "退出 SNOOPY", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: L("退出 SNOOPY"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
         menu.addItem(quit)
     }
@@ -309,22 +313,22 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let main = NSMenu()
         let applicationItem = NSMenuItem()
         let applicationMenu = NSMenu(title: "SNOOPY")
-        let settings = NSMenuItem(title: "设置…", action: #selector(showSettings(_:)), keyEquivalent: ",")
+        let settings = NSMenuItem(title: L("设置…"), action: #selector(showSettings(_:)), keyEquivalent: ",")
         settings.target = self
         applicationMenu.addItem(settings)
         applicationMenu.addItem(.separator())
-        let quit = NSMenuItem(title: "退出 SNOOPY", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: L("退出 SNOOPY"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
         applicationMenu.addItem(quit)
         applicationItem.submenu = applicationMenu
         main.addItem(applicationItem)
         let editItem = NSMenuItem()
-        let editMenu = NSMenu(title: "编辑")
-        for (title, action, key) in [("撤销", Selector(("undo:")), "z"),
-                                     ("剪切", #selector(NSText.cut(_:)), "x"),
-                                     ("复制", #selector(NSText.copy(_:)), "c"),
-                                     ("粘贴", #selector(NSText.paste(_:)), "v"),
-                                     ("全选", #selector(NSText.selectAll(_:)), "a")] {
+        let editMenu = NSMenu(title: L("编辑"))
+        for (title, action, key) in [(L("撤销"), Selector(("undo:")), "z"),
+                                     (L("剪切"), #selector(NSText.cut(_:)), "x"),
+                                     (L("复制"), #selector(NSText.copy(_:)), "c"),
+                                     (L("粘贴"), #selector(NSText.paste(_:)), "v"),
+                                     (L("全选"), #selector(NSText.selectAll(_:)), "a")] {
             editMenu.addItem(NSMenuItem(title: title, action: action, keyEquivalent: key))
         }
         editItem.submenu = editMenu
@@ -342,8 +346,8 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if enabled && LoginItemManager.status == "requiresApproval" { LoginItemManager.openSettings() }
         } catch {
             let alert = NSAlert()
-            alert.messageText = "无法更改开机启动"
-            alert.addButton(withTitle: "确定")
+            alert.messageText = L("无法更改开机启动")
+            alert.addButton(withTitle: L("确定"))
             alert.runModal()
         }
         updateMenu()
@@ -361,6 +365,8 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyPreferences()
         exitIfUnused()
     }
+
+    @objc private func advanceWallpaperScene(_ sender: Any?) { wallpaper.advanceToNextScene() }
 
     @objc private func showSettings(_ sender: Any?) {
         _ = presentSettings()
@@ -392,8 +398,8 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return true
         } catch {
             let alert = NSAlert()
-            alert.messageText = "设置不可用"
-            alert.addButton(withTitle: "确定")
+            alert.messageText = L("设置不可用")
+            alert.addButton(withTitle: L("确定"))
             alert.runModal()
             return false
         }
@@ -420,8 +426,8 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private static func conditionTitle(_ condition: String) -> String {
-        ["clear": "晴", "sunny": "晴", "cloudy": "多云", "rainy": "雨", "snowy": "雪",
-         "icy": "冻雨", "stormy": "雷暴", "foggy": "雾", "windy": "大风"][condition] ?? condition
+        ["clear": L("晴"), "sunny": L("晴"), "cloudy": L("多云"), "rainy": L("雨"), "snowy": L("雪"),
+         "icy": L("冻雨"), "stormy": L("雷暴"), "foggy": L("雾"), "windy": L("大风")][condition] ?? condition
     }
 
     private func runSmoke() {
@@ -465,7 +471,7 @@ if arguments.contains("--login-item-status") || arguments.contains("--set-login-
             do {
                 try LoginItemManager.setEnabled(value == "enabled")
             } catch {
-                result["errorTitle"] = LoginItemManager.isInstalledApplication ? "无法更改开机启动" : "请先安装 SNOOPY"
+                result["errorTitle"] = LoginItemManager.isInstalledApplication ? L("无法更改开机启动") : L("请先安装 SNOOPY")
                 exitCode = 3
             }
             DistributedNotificationCenter.default().postNotificationName(
@@ -475,7 +481,7 @@ if arguments.contains("--login-item-status") || arguments.contains("--set-login-
                 SnoopyCompanionBridge.notification, object: nil, userInfo: nil, deliverImmediately: true
             )
         } else {
-            result["errorTitle"] = "开机启动选项无效"
+            result["errorTitle"] = L("开机启动选项无效")
             exitCode = 2
         }
     }
@@ -517,7 +523,7 @@ if arguments.contains("--store-credential") {
     } catch {
         // Only our fixed, user-facing errors may leave the credential process.
         // Foundation parsing errors can include input fragments in userInfo.
-        let title = (error as? SnoopyWeatherError)?.localizedDescription ?? "API Key 保存失败"
+        let title = (error as? SnoopyWeatherError)?.localizedDescription ?? L("API Key 保存失败")
         if let data = try? JSONSerialization.data(withJSONObject: ["errorTitle": title], options: [.sortedKeys]) {
             FileHandle.standardOutput.write(data)
             FileHandle.standardOutput.write(Data([0x0A]))
@@ -556,16 +562,16 @@ if arguments.contains("--prepare-assets") {
             updateAssets: arguments.contains("--update-assets"),
             externalRoot: AssetPackSupport.runtimeRoot
         )
-        print("素材包已就绪：\(location.assetsRoot.path)")
+        print(String(format: L("素材包已就绪：%@"), location.assetsRoot.path))
         exit(0)
     } catch AssetPackError.unavailable where arguments.contains("--allow-missing-assets")
         && argument("--assets-source") == nil && !arguments.contains("--update-assets") {
         // A program-only installation opens the missing-assets setup screen.
         // Explicit imports and failed migrations still fail without replacing the app.
-        print("尚未安装素材包：\(AssetPackSupport.runtimeRoot.path)")
+        print(String(format: L("尚未安装素材包：%@"), AssetPackSupport.runtimeRoot.path))
         exit(0)
     } catch {
-        fputs("素材迁移失败：\(error.localizedDescription)\n", stderr)
+        fputs(String(format: L("素材迁移失败：%@"), error.localizedDescription) + "\n", stderr)
         exit(4)
     }
 }

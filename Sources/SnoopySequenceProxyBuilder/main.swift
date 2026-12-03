@@ -181,7 +181,9 @@ private enum Main {
                 if oldIndex?.encoderVersion == encoderVersion,
                    let existing = oldIndex?.proxy(assetID: asset.id, baseName: baseName),
                    existing.sourceDigest == sourceDigest,
-                   FileManager.default.fileExists(atPath: output.path) {
+                   FileManager.default.fileExists(
+                       atPath: arguments.outputURL.appendingPathComponent(existing.relativePath).path
+                   ) {
                     records.append(existing)
                     print("cached \(asset.id)/\(baseName)")
                     continue

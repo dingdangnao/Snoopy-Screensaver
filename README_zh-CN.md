@@ -19,7 +19,7 @@
 
 > 非官方项目，与 Apple、Peanuts Worldwide 或相关权利人无关。
 
-**Created by 叮噹鬧 | DINGDANGNAO** · 主要使用 Codex 编写 😂
+**Created by 叮噹鬧 | DINGDANGNAO**
 
 ## 安装
 

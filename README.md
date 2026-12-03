@@ -19,7 +19,7 @@ A macOS adaptation of the Snoopy screen saver from Apple TV, with an optional li
 
 > This is an unofficial project and is not affiliated with Apple, Peanuts Worldwide, or any other relevant rights holders.
 
-**Created by 叮噹鬧 | DINGDANGNAO** · built primarily with Codex 😂
+**Created by 叮噹鬧 | DINGDANGNAO**
 
 ## Install
 

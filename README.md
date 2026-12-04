@@ -25,6 +25,8 @@ A macOS adaptation of the Snoopy screen saver from Apple TV, with an optional li
 
 Requires macOS 14 or later (Apple Silicon or Intel).
 
+<br>
+
 The installer and the asset pack are both in the shared cloud folders:
 
 * [Google Drive](https://drive.google.com/drive/folders/1BqMdResB0hqw-3jT-A-ECue_te9-zqjK?usp=share_link)
@@ -35,6 +37,8 @@ You need two files from it:
 
 * **Installer**: the latest `Snoopy-2.0.xxx.pkg`.
 * **Asset pack**: `Snoopy-AssetPack-2.0-Beta.zip`, about **9 GB**. This repository hosts no media.
+
+<br>
 
 Once downloaded:
 

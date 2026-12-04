@@ -25,6 +25,8 @@
 
 需要 macOS 14 或更高版本（Apple Silicon 或 Intel）。
 
+<br>
+
 安装包和素材包均已放置在网盘文件夹中：
 
 * [Google Drive](https://drive.google.com/drive/folders/1BqMdResB0hqw-3jT-A-ECue_te9-zqjK?usp=share_link)
@@ -35,6 +37,8 @@
 
 * **安装包**：最新的 `Snoopy-2.0.xxx.pkg`。
 * **素材包**：`Snoopy-AssetPack-2.0-Beta.zip`，约 **9 GB**。本仓库不托管任何媒体素材。
+
+<br>
 
 下载完成后：
 

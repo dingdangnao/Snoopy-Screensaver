@@ -67,6 +67,11 @@ private final class SnoopyConfigurationBackgroundView: NSView {
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
 
+/// Lays the settings out from the top inside their scroll view.
+private final class SnoopySettingsDocumentView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 private final class SnoopySettingsCardView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
@@ -290,6 +295,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     private let loginItemSwitch = NSSwitch()
     private let loginSettingsButton = NSButton(title: L("登录项设置…"), target: nil, action: nil)
     private let quitButton = NSButton(title: L("退出 Snoopy"), target: nil, action: nil)
+    private let updateButton = NSButton(title: L("检查更新…"), target: nil, action: nil)
     private let statusLabel = NSTextField(labelWithString: "")
     private let locationLabel = NSTextField(labelWithString: "")
     /// Every setting applies as it changes; Done only closes the window.
@@ -556,12 +562,14 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         loginSettingsButton.target = self; loginSettingsButton.action = #selector(openLoginSettings(_:))
         loginSettingsButton.isHidden = true
         quitButton.target = self; quitButton.action = #selector(quit(_:))
+        updateButton.target = self; updateButton.action = #selector(checkForUpdates(_:))
+        updateButton.identifier = NSUserInterfaceItemIdentifier("settings.checkForUpdates")
         quitButton.attributedTitle = NSAttributedString(string: L("退出 Snoopy"), attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.systemRed,
         ])
         doneButton.target = self; doneButton.action = #selector(done(_:)); doneButton.keyEquivalent = "\r"
-        for button in [doneButton, quitButton, refreshButton, locateButton, loginSettingsButton] { button.bezelStyle = .rounded }
-        for button in [refreshButton, locateButton, loginSettingsButton] { button.controlSize = .small }
+        for button in [doneButton, quitButton, refreshButton, locateButton, loginSettingsButton, updateButton] { button.bezelStyle = .rounded }
+        for button in [refreshButton, locateButton, loginSettingsButton, updateButton] { button.controlSize = .small }
         for note in [saverSoundNote, wallpaperSoundNote] {
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
@@ -583,6 +591,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         generalSection = section(L("通用"), identifier: "settings.general", rows: [
             row(L("显示菜单栏图标"), [menuSwitch]),
             row(L("开机启动"), [loginSettingsButton, loginItemSwitch], controls: [loginItemSwitch]),
+            row(L("软件更新"), [updateButton]),
         ])
         displaySection = section(L("显示与声音"), identifier: "settings.display", rows: [
             row(L("动态桌面"), [wallpaperSwitch]),
@@ -628,15 +637,35 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         let separator = NSBox()
         separator.boxType = .separator
         separator.translatesAutoresizingMaskIntoConstraints = false
+        // On a display shorter than the settings, they scroll above a fixed footer.
+        let document = SnoopySettingsDocumentView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        let scroll = NSScrollView()
+        scroll.identifier = NSUserInterfaceItemIdentifier("settings.scroll")
+        scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.documentView = document
+        scroll.translatesAutoresizingMaskIntoConstraints = false
         let content = panel.contentView!
-        content.addSubview(stack)
+        content.addSubview(scroll)
         content.addSubview(separator)
         content.addSubview(actions)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: separator.topAnchor, constant: -20),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -24),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 20),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -20),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: content.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: separator.topAnchor),
             separator.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -14),
@@ -886,6 +915,11 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     @objc private func openLoginSettings(_ sender: Any?) {
         SnoopyCompanionBridge.send(command: "openLoginItemSettings")
     }
+    /// The companion checks, so the result appears in front of this window
+    /// whichever process shows it.
+    @objc private func checkForUpdates(_ sender: Any?) {
+        SnoopyCompanionBridge.send(command: "checkForUpdates")
+    }
     @objc private func quit(_ sender: Any?) {
         finish(returnCode: .cancel)
         SnoopyCompanionBridge.send(command: "quit")
@@ -942,7 +976,12 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
                 headerHeight.constant = max(40, min(84, room))
                 panel.contentView?.layoutSubtreeIfNeeded()
             }
-            let height = max(340, stack.fittingSize.height + 100)
+            // Never taller than the screen: the footer stays visible and the settings scroll.
+            var height = max(340, stack.fittingSize.height + 100)
+            if let screen = panel.screen ?? NSScreen.main {
+                let chrome = panel.frame.height - panel.contentRect(forFrameRect: panel.frame).height
+                height = min(height, screen.visibleFrame.height - chrome - 24)
+            }
             let top = panel.frame.maxY
             panel.setContentSize(NSSize(width: 568, height: height))
             if panel.isVisible {

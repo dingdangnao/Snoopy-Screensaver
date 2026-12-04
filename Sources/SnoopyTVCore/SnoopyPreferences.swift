@@ -192,6 +192,16 @@ public enum SnoopyPreferences {
         }
         set { defaults.set(min(1, max(0, newValue)), forKey: "SnoopySoundVolume") }
     }
+    /// The release version the user chose to skip in the update prompt.
+    public static var skippedUpdateVersion: String? {
+        get { storedString("SnoopySkippedUpdateVersion").flatMap { $0.isEmpty ? nil : $0 } }
+        set { defaults.set(newValue, forKey: "SnoopySkippedUpdateVersion") }
+    }
+    /// When the companion last got an answer from the release feed.
+    public static var lastUpdateCheck: Date? {
+        get { defaults.object(forKey: "SnoopyLastUpdateCheck") as? Date }
+        set { defaults.set(newValue, forKey: "SnoopyLastUpdateCheck") }
+    }
     /// A non-empty manual weather condition used for testing scenes.
     public static var weatherOverride: String? {
         storedString(weatherOverrideKey).flatMap { $0.isEmpty ? nil : $0 }

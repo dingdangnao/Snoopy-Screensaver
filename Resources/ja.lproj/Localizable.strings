@@ -233,3 +233,47 @@
 "素材索引中的路径无效：%@" = "素材インデックス内のパスが無効です：%@";
 "未找到可播放的素材" = "再生可能な素材が見つかりません";
 "正在保存…" = "保存中…";
+
+/* ---- Updates (companion app) ---- */
+
+/* Settings row (General section) holding the Check for Updates button */
+"软件更新" = "ソフトウェアアップデート";
+/* Menu item and settings button: looks for a newer release on GitHub */
+"检查更新…" = "アップデートを確認…";
+/* Update alert title. %@ is the new version, e.g. 2.0.003 */
+"Snoopy %@ 已推出" = "Snoopy %@ が利用可能です";
+/* Update alert text. %@ is the installed version */
+"当前版本为 %@。下载后会打开安装器，安装时 Snoopy 会自动退出并重新打开。" = "現在のバージョンは %@ です。ダウンロード後にインストーラが開きます。インストール中、Snoopy は自動的に終了して再び開きます。";
+/* Update alert text when the release has no installer to download. %@ is the installed version */
+"当前版本为 %@。请从下载页面获取安装包。" = "現在のバージョンは %@ です。ダウンロードページからインストーラを入手してください。";
+/* Update alert button */
+"下载并安装" = "ダウンロードしてインストール";
+/* Button: opens the GitHub release page in the browser */
+"前往下载页面" = "ダウンロードページを開く";
+/* Update alert button: asks again later */
+"稍后" = "あとで";
+/* Update alert button: no automatic reminder for this version */
+"跳过此版本" = "このバージョンをスキップ";
+/* Alert title after a manual check */
+"已是最新版本" = "最新バージョンです";
+/* %@ is the installed version */
+"Snoopy %@ 是目前的最新版本。" = "Snoopy %@ は最新バージョンです。";
+/* Alert title */
+"无法检查更新" = "アップデートを確認できません";
+/* Alert title */
+"无法安装更新" = "アップデートをインストールできません";
+"无法连接 GitHub，请检查网络后重试。" = "GitHub に接続できません。ネットワーク接続を確認してもう一度お試しください。";
+"GitHub 暂时限制了请求，请稍后再试。" = "GitHub が一時的にリクエストを制限しています。しばらくしてからもう一度お試しください。";
+"GitHub 返回的版本信息无效。" = "GitHub から返されたリリース情報が無効です。";
+"下载失败，请稍后重试。" = "ダウンロードに失敗しました。しばらくしてからもう一度お試しください。";
+/* The downloaded file does not match the checksum published with the release */
+"下载的安装包与发布的不一致，已删除。" = "ダウンロードしたインストーラが公開されたものと一致しないため、削除しました。";
+"安装包的签名无效，已删除。" = "インストーラの署名が無効なため、削除しました。";
+"无法打开安装器。" = "インストーラを開けません。";
+/* Title of the download progress window */
+"Snoopy 更新" = "Snoopy アップデート";
+/* %@ is the new version */
+"正在下载 Snoopy %@…" = "Snoopy %@ をダウンロード中…";
+"正在验证安装包…" = "インストーラを検証中…";
+/* Button: stops the download */
+"取消" = "キャンセル";

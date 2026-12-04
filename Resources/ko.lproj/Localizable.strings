@@ -233,3 +233,47 @@
 "素材索引中的路径无效：%@" = "에셋 인덱스의 경로가 유효하지 않음: %@";
 "未找到可播放的素材" = "재생 가능한 에셋을 찾을 수 없습니다";
 "正在保存…" = "저장 중…";
+
+/* ---- Updates (companion app) ---- */
+
+/* Settings row (General section) holding the Check for Updates button */
+"软件更新" = "소프트웨어 업데이트";
+/* Menu item and settings button: looks for a newer release on GitHub */
+"检查更新…" = "업데이트 확인…";
+/* Update alert title. %@ is the new version, e.g. 2.0.003 */
+"Snoopy %@ 已推出" = "Snoopy %@ 사용 가능";
+/* Update alert text. %@ is the installed version */
+"当前版本为 %@。下载后会打开安装器，安装时 Snoopy 会自动退出并重新打开。" = "현재 버전은 %@입니다. 다운로드 후 설치 프로그램이 열리며, 설치하는 동안 Snoopy가 자동으로 종료되었다가 다시 열립니다.";
+/* Update alert text when the release has no installer to download. %@ is the installed version */
+"当前版本为 %@。请从下载页面获取安装包。" = "현재 버전은 %@입니다. 다운로드 페이지에서 설치 프로그램을 받으십시오.";
+/* Update alert button */
+"下载并安装" = "다운로드 및 설치";
+/* Button: opens the GitHub release page in the browser */
+"前往下载页面" = "다운로드 페이지 열기";
+/* Update alert button: asks again later */
+"稍后" = "나중에";
+/* Update alert button: no automatic reminder for this version */
+"跳过此版本" = "이 버전 건너뛰기";
+/* Alert title after a manual check */
+"已是最新版本" = "최신 버전입니다";
+/* %@ is the installed version */
+"Snoopy %@ 是目前的最新版本。" = "Snoopy %@은(는) 최신 버전입니다.";
+/* Alert title */
+"无法检查更新" = "업데이트를 확인할 수 없음";
+/* Alert title */
+"无法安装更新" = "업데이트를 설치할 수 없음";
+"无法连接 GitHub，请检查网络后重试。" = "GitHub에 연결할 수 없습니다. 네트워크 연결을 확인한 후 다시 시도하십시오.";
+"GitHub 暂时限制了请求，请稍后再试。" = "GitHub에서 일시적으로 요청을 제한하고 있습니다. 나중에 다시 시도하십시오.";
+"GitHub 返回的版本信息无效。" = "GitHub에서 반환한 릴리스 정보가 유효하지 않습니다.";
+"下载失败，请稍后重试。" = "다운로드에 실패했습니다. 나중에 다시 시도하십시오.";
+/* The downloaded file does not match the checksum published with the release */
+"下载的安装包与发布的不一致，已删除。" = "다운로드한 설치 프로그램이 게시된 것과 일치하지 않아 삭제했습니다.";
+"安装包的签名无效，已删除。" = "설치 프로그램의 서명이 유효하지 않아 삭제했습니다.";
+"无法打开安装器。" = "설치 프로그램을 열 수 없습니다.";
+/* Title of the download progress window */
+"Snoopy 更新" = "Snoopy 업데이트";
+/* %@ is the new version */
+"正在下载 Snoopy %@…" = "Snoopy %@ 다운로드 중…";
+"正在验证安装包…" = "설치 프로그램 확인 중…";
+/* Button: stops the download */
+"取消" = "취소";

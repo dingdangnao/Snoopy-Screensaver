@@ -11,7 +11,10 @@ final class LocalizationTests: XCTestCase {
     private static let sourceDirectories = ["App", "ScreenSaver", "Sources"]
 
     /// Chinese literals that are not user-visible text: "File.swift: literal".
-    private static let untranslatedLiterals: Set<String> = []
+    private static let untranslatedLiterals: Set<String> = [
+        // Headings of the release notes that the updater leaves out.
+        "UpdateSupport.swift: 下载", "UpdateSupport.swift: 下載",
+    ]
 
     private static func sourceFiles() throws -> [URL] {
         try sourceDirectories.flatMap { directory -> [URL] in

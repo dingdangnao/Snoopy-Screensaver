@@ -10,6 +10,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var menuRefreshPending = false
     private let weather = WeatherRuntime()
     private let wallpaper = WallpaperController()
+    private let updater = UpdateController()
     private var maintenanceTimer: Timer?
     private var commandObserver: NSObjectProtocol?
     private var configurationView: ScreenSaverView?
@@ -49,6 +50,9 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated { self?.processCommands() }
         }
         if smokeMode { runSmoke(); return }
+        updater.canPresentAutomatically = { !SnoopyCompanionBridge.activeUsage().contains { $0.kind == "screensaver" } }
+        updater.onIdle = { [weak self] in self?.exitIfUnused() }
+        updater.start()
         weather.start()
         applyPreferences(refreshUsage: false)
         processCommands()
@@ -59,6 +63,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         maintenanceTimer?.invalidate()
+        updater.stop()
         if let commandObserver { DistributedNotificationCenter.default().removeObserver(commandObserver) }
         weather.stop()
         wallpaper.stop()
@@ -141,6 +146,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 applyPreferences(refreshUsage: false)
                 weather.refresh(force: true, interactiveLocation: true)
             case "showSettings": showSettings(nil)
+            case "checkForUpdates": updater.checkForUpdates()
             case "startWallpaper":
                 SnoopyPreferences.wallpaperEnabled = true
                 applyPreferences()
@@ -246,6 +252,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         value["loginItemStatus"] = LoginItemManager.status
         value["automaticLaunch"] = automaticLaunch
         value["backgroundLaunch"] = backgroundLaunch
+        value["updateActive"] = updater.isActive
         guard let directory = try? SnoopyCompanionBridge.privateDirectory(""),
               let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]) else { return }
         let url = directory.appendingPathComponent("status.json")
@@ -304,6 +311,9 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             loginSettings.target = self
             menu.addItem(loginSettings)
         }
+        let update = NSMenuItem(title: L("检查更新…"), action: #selector(checkForUpdates(_:)), keyEquivalent: "")
+        update.target = self
+        menu.addItem(update)
         menu.addItem(.separator())
         let quit = NSMenuItem(title: L("退出 Snoopy"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
@@ -317,6 +327,9 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settings = NSMenuItem(title: L("设置…"), action: #selector(showSettings(_:)), keyEquivalent: ",")
         settings.target = self
         applicationMenu.addItem(settings)
+        let update = NSMenuItem(title: L("检查更新…"), action: #selector(checkForUpdates(_:)), keyEquivalent: "")
+        update.target = self
+        applicationMenu.addItem(update)
         applicationMenu.addItem(.separator())
         let quit = NSMenuItem(title: L("退出 Snoopy"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
@@ -369,6 +382,8 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func advanceWallpaperScene(_ sender: Any?) { wallpaper.advanceToNextScene() }
 
+    @objc private func checkForUpdates(_ sender: Any?) { updater.checkForUpdates() }
+
     @objc private func showSettings(_ sender: Any?) {
         _ = presentSettings()
     }
@@ -407,7 +422,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func exitIfUnused() {
-        guard !smokeMode, !weather.isRefreshing, !SnoopyPreferences.menuBarIconVisible, !wallpaper.enabled,
+        guard !smokeMode, !weather.isRefreshing, !updater.isActive, !SnoopyPreferences.menuBarIconVisible, !wallpaper.enabled,
               configurationWindow?.isVisible != true, SnoopyCompanionBridge.activeUsage().isEmpty else {
             idleExitScheduled = false
             NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(exitAfterGrace), object: nil)
@@ -421,7 +436,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func exitAfterGrace() {
         idleExitScheduled = false
-        guard !weather.isRefreshing, !SnoopyPreferences.menuBarIconVisible, !wallpaper.enabled,
+        guard !weather.isRefreshing, !updater.isActive, !SnoopyPreferences.menuBarIconVisible, !wallpaper.enabled,
               configurationWindow?.isVisible != true, SnoopyCompanionBridge.activeUsage().isEmpty else { return }
         NSApp.terminate(nil)
     }

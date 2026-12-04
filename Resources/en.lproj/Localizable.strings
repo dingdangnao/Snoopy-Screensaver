@@ -233,3 +233,47 @@
 "素材索引中的路径无效：%@" = "Invalid path in asset index: %@";
 "未找到可播放的素材" = "No playable assets found";
 "正在保存…" = "Saving…";
+
+/* ---- Updates (companion app) ---- */
+
+/* Settings row (General section) holding the Check for Updates button */
+"软件更新" = "Software Update";
+/* Menu item and settings button: looks for a newer release on GitHub */
+"检查更新…" = "Check for Updates…";
+/* Update alert title. %@ is the new version, e.g. 2.0.003 */
+"Snoopy %@ 已推出" = "Snoopy %@ is available";
+/* Update alert text. %@ is the installed version */
+"当前版本为 %@。下载后会打开安装器，安装时 Snoopy 会自动退出并重新打开。" = "You have %@. The installer opens after the download; Snoopy quits and reopens while it installs.";
+/* Update alert text when the release has no installer to download. %@ is the installed version */
+"当前版本为 %@。请从下载页面获取安装包。" = "You have %@. Get the installer from the download page.";
+/* Update alert button */
+"下载并安装" = "Download and Install";
+/* Button: opens the GitHub release page in the browser */
+"前往下载页面" = "Open Download Page";
+/* Update alert button: asks again later */
+"稍后" = "Later";
+/* Update alert button: no automatic reminder for this version */
+"跳过此版本" = "Skip This Version";
+/* Alert title after a manual check */
+"已是最新版本" = "You’re up to date";
+/* %@ is the installed version */
+"Snoopy %@ 是目前的最新版本。" = "Snoopy %@ is the latest version.";
+/* Alert title */
+"无法检查更新" = "Can’t Check for Updates";
+/* Alert title */
+"无法安装更新" = "Can’t Install the Update";
+"无法连接 GitHub，请检查网络后重试。" = "Can’t connect to GitHub. Check your network connection and try again.";
+"GitHub 暂时限制了请求，请稍后再试。" = "GitHub is limiting requests for now. Try again later.";
+"GitHub 返回的版本信息无效。" = "GitHub returned invalid release information.";
+"下载失败，请稍后重试。" = "The download failed. Try again later.";
+/* The downloaded file does not match the checksum published with the release */
+"下载的安装包与发布的不一致，已删除。" = "The downloaded installer doesn’t match the published one and was deleted.";
+"安装包的签名无效，已删除。" = "The installer’s signature isn’t valid, so it was deleted.";
+"无法打开安装器。" = "Can’t open Installer.";
+/* Title of the download progress window */
+"Snoopy 更新" = "Snoopy Update";
+/* %@ is the new version */
+"正在下载 Snoopy %@…" = "Downloading Snoopy %@…";
+"正在验证安装包…" = "Verifying the installer…";
+/* Button: stops the download */
+"取消" = "Cancel";

@@ -33,6 +33,7 @@
 		A031 /* FrameScheduling.swift in Sources */ = {isa = PBXBuildFile; fileRef = B034 /* FrameScheduling.swift */; };
 		A032 /* CompanionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B035 /* CompanionBridge.swift */; };
 		A033 /* SharedDisplayCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B036 /* SharedDisplayCoordinator.swift */; };
+		A042 /* UpdateSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B060 /* UpdateSupport.swift */; };
 		A034 /* SettingsHeader.png in Resources */ = {isa = PBXBuildFile; fileRef = B037 /* SettingsHeader.png */; };
 		A035 /* GitHub.svg in Resources */ = {isa = PBXBuildFile; fileRef = B038 /* GitHub.svg */; };
 		A036 /* GitHub-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = B039 /* GitHub-LICENSE.txt */; };
@@ -73,6 +74,7 @@
 		B034 /* FrameScheduling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameScheduling.swift; sourceTree = "<group>"; };
 		B035 /* CompanionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionBridge.swift; sourceTree = "<group>"; };
 		B036 /* SharedDisplayCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedDisplayCoordinator.swift; sourceTree = "<group>"; };
+		B060 /* UpdateSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateSupport.swift; sourceTree = "<group>"; };
 		B037 /* SettingsHeader.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = SettingsHeader.png; sourceTree = "<group>"; };
 		B038 /* GitHub.svg */ = {isa = PBXFileReference; lastKnownFileType = image.svg; path = Icons/GitHub.svg; sourceTree = "<group>"; };
 		B039 /* GitHub-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Icons/GitHub-LICENSE.txt; sourceTree = "<group>"; };
@@ -134,6 +136,7 @@
 				B033 /* AssetPackSupport.swift */,
 				B034 /* FrameScheduling.swift */,
 				B036 /* SharedDisplayCoordinator.swift */,
+				B060 /* UpdateSupport.swift */,
 				B040 /* AudioSupport.swift */,
 				B042 /* Localization.swift */,
 			);
@@ -304,6 +307,7 @@
 				A030 /* AssetPackSupport.swift in Sources */,
 				A031 /* FrameScheduling.swift in Sources */,
 				A033 /* SharedDisplayCoordinator.swift in Sources */,
+				A042 /* UpdateSupport.swift in Sources */,
 				A032 /* CompanionBridge.swift in Sources */,
 				A037 /* AudioSupport.swift in Sources */,
 				A038 /* SnoopyAudio.swift in Sources */,
@@ -436,12 +440,12 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 202;
+				CURRENT_PROJECT_VERSION = 203;
 				DEAD_CODE_STRIPPING = YES;
 				INFOPLIST_FILE = ScreenSaver/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Snoopy;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.003;
+				MARKETING_VERSION = 2.0.004;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dingdangnao.screensaver.snoopy;
 				PRODUCT_NAME = Snoopy;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -458,7 +462,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 202;
+				CURRENT_PROJECT_VERSION = 203;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				"DEVELOPMENT_TEAM[sdk=macosx*]" = HUR49FVWF4;
@@ -467,7 +471,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Snoopy;
 				INSTALL_PATH = "/Library/Screen Savers";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.003;
+				MARKETING_VERSION = 2.0.004;
 				OTHER_CODE_SIGN_FLAGS = "--timestamp";
 				PRODUCT_BUNDLE_IDENTIFIER = com.dingdangnao.screensaver.snoopy;
 				PRODUCT_NAME = Snoopy;

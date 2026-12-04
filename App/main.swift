@@ -130,6 +130,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case "openLoginItemSettings": LoginItemManager.openSettings()
             case "enableLoginItem": setLoginItemEnabled(true)
             case "disableLoginItem": setLoginItemEnabled(false)
+            case "displayPreferencesChanged": applyPreferences()
             case "preferencesChanged":
                 applyPreferences()
                 weather.refresh(force: false, interactiveLocation: false)
@@ -472,6 +473,8 @@ if arguments.contains("--login-item-status") || arguments.contains("--set-login-
                 try LoginItemManager.setEnabled(value == "enabled")
             } catch {
                 result["errorTitle"] = LoginItemManager.isInstalledApplication ? L("无法更改开机启动") : L("请先安装 Snoopy")
+                let error = error as NSError
+                result["errorDetail"] = "\(error.domain) \(error.code)"
                 exitCode = 3
             }
             DistributedNotificationCenter.default().postNotificationName(

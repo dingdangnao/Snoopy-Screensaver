@@ -171,6 +171,7 @@ final class SnoopySaverView: ScreenSaverView {
     private var ambientPlanKey: String?
     private var soundSuppressed = false
     private var displaySleepObservers: [NSObjectProtocol] = []
+    private var soundSettingsObserver: NSObjectProtocol?
     private var playbackGraph: PlaybackGraph?
     private var sessionState = PlaybackSessionState()
     private var pendingBasePoseID: String?
@@ -293,6 +294,10 @@ final class SnoopySaverView: ScreenSaverView {
     private var isStopping = true
     private var currentAssetID: String?
     private var startupFadeView: NSView?
+    /// Set by the wallpaper host while the saver or lock screen covers it.
+    @objc var hostSuppressesSound = false {
+        didSet { if hostSuppressesSound != oldValue { refreshSoundOutput() } }
+    }
     private var startupFadeHasBegun = false
     private var missingAssetsView: SnoopyMissingAssetsView?
     private var missingAssetsTimer: Timer?
@@ -323,7 +328,12 @@ final class SnoopySaverView: ScreenSaverView {
 
     private func installStartupFade() {
         startupFadeView?.removeFromSuperview()
+        startupFadeView = nil
         startupFadeHasBegun = false
+        // Only the screen saver fades in from black. The desktop wallpaper
+        // resumes behind the saver or lock screen, so its first frame
+        // appears directly instead of fading in from black after unlock.
+        guard isPreview || !SnoopyCompanionBridge.isCompanion else { return }
         let fade = NSView(frame: bounds)
         fade.autoresizingMask = [.width, .height]
         fade.wantsLayer = true
@@ -468,7 +478,24 @@ final class SnoopySaverView: ScreenSaverView {
         displaySyncObserver = DistributedNotificationCenter.default().addObserver(
             forName: Self.displaySyncNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.updateDisplaySynchronization() }
-        updateDisplaySynchronization()
+        // Join before the first poll. Displays started together then share
+        // one fresh session; polling at once made the first display lead a
+        // session and restart it when the next display joined a moment later.
+        if usesUnifiedDisplays, displayCoordinator == nil,
+           let coordinator = try? makeDisplayCoordinator() {
+            lastDisplaySyncAttempt = .now
+            displayCoordinator = coordinator
+        }
+        DispatchQueue.main.async { [weak self] in self?.updateDisplaySynchronization() }
+    }
+
+    private func makeDisplayCoordinator() throws -> SharedDisplayCoordinator {
+        try SharedDisplayCoordinator(
+            directory: SharedDisplayCoordinator.playbackDirectory(
+                preferred: SnoopyCompanionBridge.runtimeRoot.appendingPathComponent("DisplayPlayback")
+            ),
+            group: SnoopyCompanionBridge.isCompanion ? "wallpaper" : "screensaver"
+        )
     }
 
     private func stopDisplaySynchronization() {
@@ -505,12 +532,7 @@ final class SnoopySaverView: ScreenSaverView {
             if displayCoordinator == nil {
                 guard Date().timeIntervalSince(lastDisplaySyncAttempt) >= 5 else { return }
                 lastDisplaySyncAttempt = .now
-                displayCoordinator = try SharedDisplayCoordinator(
-                    directory: SharedDisplayCoordinator.playbackDirectory(
-                        preferred: SnoopyCompanionBridge.runtimeRoot.appendingPathComponent("DisplayPlayback")
-                    ),
-                    group: SnoopyCompanionBridge.isCompanion ? "wallpaper" : "screensaver"
-                )
+                displayCoordinator = try makeDisplayCoordinator()
                 cancelPendingAdvance()
             }
             guard let update = try displayCoordinator?.poll() else { return }
@@ -577,7 +599,13 @@ final class SnoopySaverView: ScreenSaverView {
     @discardableResult
     private func requestDisplayRestart() -> Bool {
         guard let displayCoordinator else { return false }
-        if !awaitingDisplayRestart { try? displayCoordinator.requestRestart() }
+        // The leader may consume our request and publish more than once before
+        // this view polls. The restart is then missed, and only a new request
+        // can recover. Without one, a follower rejects every later decision
+        // and freezes while the other displays keep playing.
+        if !awaitingDisplayRestart || !displayCoordinator.hasPendingRestartRequest() {
+            try? displayCoordinator.requestRestart()
+        }
         awaitingDisplayRestart = true
         cancelPendingAdvance()
         return true
@@ -678,6 +706,7 @@ final class SnoopySaverView: ScreenSaverView {
         ambientAudio.stop(fadeDuration: 0)
         frameAudioPlayer?.pause()
         displaySleepObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        if let soundSettingsObserver { DistributedNotificationCenter.default().removeObserver(soundSettingsObserver) }
         if let frameDisplayLink { CVDisplayLinkStop(frameDisplayLink) }
         SnoopyCompanionBridge.setUsage(id: companionUsageID, active: false, kind: isPreview ? "preview" : "screensaver")
         advanceWorkItem?.cancel()
@@ -758,10 +787,43 @@ final class SnoopySaverView: ScreenSaverView {
         }
     }
 
+    /// Parsing and checking the index takes ~165 ms; every display of a host
+    /// starting together used to repeat it on the main thread. The installed
+    /// pack is replaced atomically, so an unchanged index and assets folder
+    /// identify the same pack.
+    private static var cachedPlaybackPack: (location: AssetPackLocation, signature: [Int64])?
+
+    private static func packSignature(_ location: AssetPackLocation) -> [Int64]? {
+        var signature: [Int64] = []
+        for url in [location.indexURL, location.assetsRoot] {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            signature += [Int64(info.st_dev), Int64(bitPattern: UInt64(info.st_ino)), Int64(info.st_size),
+                          Int64(info.st_mtimespec.tv_sec), Int64(info.st_mtimespec.tv_nsec)]
+        }
+        return signature
+    }
+
+    private static func resolvePlaybackPack(resources: URL?, sourceRoot: URL) -> AssetPackLocation? {
+        if let cached = cachedPlaybackPack, packSignature(cached.location) == cached.signature {
+            return cached.location
+        }
+        cachedPlaybackPack = nil
+        guard let location = AssetPackSupport.resolveForPlayback(bundleResourcesURL: resources, sourceRootURL: sourceRoot) else {
+            return nil
+        }
+        // Only the installed pack outranks every other location; a fallback
+        // must be resolved again in case a pack is installed meanwhile.
+        if location.origin == .applicationSupport, let signature = packSignature(location) {
+            cachedPlaybackPack = (location, signature)
+        }
+        return location
+    }
+
     private func loadStore() {
         let resources = Bundle(for: Self.self).resourceURL
         let sourceRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        guard let location = AssetPackSupport.resolveForPlayback(bundleResourcesURL: resources, sourceRootURL: sourceRoot) else {
+        guard let location = Self.resolvePlaybackPack(resources: resources, sourceRoot: sourceRoot) else {
             store = nil; playbackGraph = nil; derivedMediaStore = nil
             spriteAudio = nil; ambientBeds = nil; spriteAudioByMediaURL.removeAll()
             mediaDurations.removeAll(); idleBackdropImage = nil
@@ -2410,10 +2472,12 @@ final class SnoopySaverView: ScreenSaverView {
     /// `isPreview` wrongly in both directions, so size decides as well.
     private var emitsSound: Bool {
         guard bounds.width >= 400, !isPreview || bounds.width >= 800, !isStopping, !soundSuppressed,
+              !hostSuppressesSound,
               spriteAudio?.isEmpty == false || ambientBeds?.isEmpty == false,
               ProcessInfo.processInfo.environment["SNOOPY_DISABLE_SOUND"] != "1" else { return false }
-        let enabled = SnoopyCompanionBridge.isCompanion
-            ? SnoopyPreferences.wallpaperSoundEnabled : SnoopyPreferences.soundEnabled
+        let enabled = (SnoopyCompanionBridge.isCompanion
+            ? SnoopyPreferences.wallpaperSoundEnabled : SnoopyPreferences.soundEnabled)
+            && SnoopyPreferences.soundAllowed(displayCount: NSScreen.screens.count)
         guard enabled else {
             SnoopyAudioFocus.release(self)
             return false
@@ -2444,11 +2508,19 @@ final class SnoopySaverView: ScreenSaverView {
                 })
             }
         }
+        soundSettingsObserver = DistributedNotificationCenter.default().addObserver(
+            forName: SnoopyCompanionBridge.soundSettingsNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            SnoopyPreferences.defaults.synchronize()
+            self?.refreshSoundOutput()
+        }
     }
 
     private func stopObservingDisplaySleep() {
         displaySleepObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         displaySleepObservers.removeAll()
+        if let soundSettingsObserver { DistributedNotificationCenter.default().removeObserver(soundSettingsObserver) }
+        soundSettingsObserver = nil
     }
 
     /// Follows the settings while media is already playing.
@@ -2459,6 +2531,12 @@ final class SnoopySaverView: ScreenSaverView {
         visitorPlayer?.isMuted = volume == 0
         ambientAudio.volume = volume
         if volume == 0, ambientPlanKey != nil, !emitsSound { setAmbientScene(nil, context: nil, fadeDuration: 0.3) }
+        // Sound turned on during an IdleScene: its ambience starts now rather
+        // than at the next scene. Movies and transitions keep their own rules.
+        if volume > 0, ambientPlanKey == nil, playerLayer == nil, transitionHostView == nil,
+           let idleID = sessionState.currentIdleSceneID, let idle = playbackGraph?.assetsByID[idleID] {
+            setAmbientScene(idle, context: currentContext(), fadeDuration: 0.3)
+        }
     }
 
     /// Movies carry no sound of their own. When the sprite has a clip, play

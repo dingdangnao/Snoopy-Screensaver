@@ -25,15 +25,24 @@ A macOS adaptation of the Snoopy screen saver from Apple TV, with an optional li
 
 Requires macOS 14 or later (Apple Silicon or Intel).
 
-1. Download the installer and double-click the `.pkg`:
-   * [Google Drive](https://drive.google.com/file/d/1fQ71mFGFd0zQn8ZsFuwxf8RUbOHvIDaK/view?usp=share_link)
-   * [Baidu Netdisk](https://pan.baidu.com/s/10Dl-x6IbCMjiF4KaGjAFfg?pwd=zzdh), passcode: `zzdh`
-   * [Quark Cloud Drive](https://pan.quark.cn/s/9e4df0fc428d?pwd=bNty), passcode: `bNty`
-2. Download the asset pack (about **9 GB**; this repository hosts no media):
-   * [Baidu Netdisk](https://pan.baidu.com/s/1X-2haBijT3gbVrWHZVCkgg?pwd=b87q), passcode: `b87q`
-   * [Quark Cloud Drive](https://pan.quark.cn/s/ac22a74b7191), passcode: `TMHf`
-   * [Google Drive](https://drive.google.com/file/d/1eqQXBNgrY4WgHfRnohuviwdT18fSeQSv/view?usp=drive_link)
-3. Unzip it and put the `AssetPack` folder in `~/Library/Application Support/Snoopy/`, so that `AssetPack/` contains `asset-index.json` (also in this repository's `Resources/`) and `SnoopyAssets/`. Snoopy settings open after installation and offer an **Open Folder** button until the pack is found.
+The installer and the asset pack are both in the shared cloud folders:
+
+* [Google Drive](https://drive.google.com/drive/folders/1BqMdResB0hqw-3jT-A-ECue_te9-zqjK?usp=share_link)
+* [Baidu Netdisk](https://pan.baidu.com/s/1EB9CyB1AxQBHx2dYaaEtvA?pwd=w6aa), passcode: `w6aa`
+* [Quark Cloud Drive](https://pan.quark.cn/s/4eadaf761e47?pwd=DCt4), passcode: `DCt4`
+
+You need two files from it:
+
+* **Installer**: the latest `Snoopy-2.0.xxx.pkg`.
+* **Asset pack**: `Snoopy-AssetPack-2.0-Beta.zip`, about **9 GB**. This repository hosts no media.
+
+Once downloaded:
+
+1. Double-click the `.pkg` to install. Snoopy settings open when it finishes.
+2. Unzip the asset pack and put the `AssetPack` folder in `~/Library/Application Support/Snoopy/`, so that `AssetPack/` contains `asset-index.json` (also in this repository's `Resources/`) and `SnoopyAssets/`. Until the pack is found, the settings window offers an **Open Folder** button.
+3. Open System Settings → Wallpaper → Screen Saver and choose Snoopy under Other.
+
+<br>
 
 The asset pack contains the earlier assets, the two bundles with sound added in tvOS 27.3 Beta 3 (`BDL_000_CORE_4K_v22`, `BDL_Build_OnDevice_4K_v19`) and the proxy videos. The `asset-index.json` in this repository covers both generations: the earlier pack alone plays silently as before, and with both installed the newer copy of a scene (the one with sound) is used.
 
@@ -52,8 +61,8 @@ The asset links are provided solely for compatibility testing and technical rese
 Open settings from `Snoopy.app`, Spotlight, the menu bar icon, or the screen saver options.
 
 * **Live Wallpaper** – turn it on in settings or from the menu bar to play the scenes behind your desktop icons; **Next Scene** in the menu moves on through the authored transition. It pauses during sleep, while the screen saver runs, or when the desktop is fully covered.
-* **Unified Displays** – plays the same scene on every display (off by default).
-* **Sound** – supports the tvOS 27.3 Beta 3 assets with sound. Apple has added sound to only part of the material so far: 10 of the scene movies, plus character animations, transitions and visitors; everything else plays silently as before. Idle scenes also get an ambient bed chosen by location (backyard or woodland), season, and day or night. On for the screen saver and off for the wallpaper by default, with adjustable volume; only one display is heard.
+* **Unified Displays** – plays the same scene on every display (on by default).
+* **Sound** – supports the tvOS 27.3 Beta 3 assets with sound. Apple has added sound to only part of the material so far: 10 of the scene movies, plus character animations, transitions and visitors; everything else plays silently as before. Idle scenes also get an ambient bed chosen by location (backyard or woodland), season, and day or night. Off by default for both the screen saver and the wallpaper, with adjustable volume. With several displays, sound needs Unified Displays and only one display is heard.
 * **Weather** – set a weather service and a location, and rain, snow, wind and other scenes follow the weather outside. Open-Meteo (no key), Caiyun (Token), QWeather (API Key + API Host) or OpenWeather (API Key). Credentials are stored in Keychain; refresh every 1, 3, 5, 8 or 12 hours; use the system location or a city name.
 * **Menu bar icon** – shows location, weather and last update, and starts or stops the wallpaper. With the icon hidden and the wallpaper off, the app quits by itself when idle.
 * **Launch at Login** – off by default.

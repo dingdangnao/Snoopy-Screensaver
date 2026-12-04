@@ -161,15 +161,22 @@ public enum SnoopyPreferences {
         get { storedBool("SnoopyWallpaperEnabled") }
         set { defaults.set(newValue, forKey: "SnoopyWallpaperEnabled") }
     }
+    /// On by default: sound needs it as soon as there are several displays.
     public static var unifiedDisplaysEnabled: Bool {
-        get { storedBool(unifiedDisplaysEnabledKey) }
+        get { storedValue(forKey: unifiedDisplaysEnabledKey) == nil || storedBool(unifiedDisplaysEnabledKey) }
         set { defaults.set(newValue, forKey: unifiedDisplaysEnabledKey) }
     }
-    /// Sound of the tvOS 27.3 assets. On by default for the screen saver, as
-    /// on Apple TV; the always-visible desktop wallpaper stays quiet unless
-    /// asked. Packs without audio assets are silent either way.
+    /// Displays showing different scenes have no single right soundtrack, so
+    /// with several displays sound needs Unified Displays. The stored sound
+    /// choices are kept and apply again once it is turned on.
+    public static func soundAllowed(unifiedDisplays: Bool = unifiedDisplaysEnabled, displayCount: Int) -> Bool {
+        unifiedDisplays || displayCount <= 1
+    }
+    /// Sound of the tvOS 27.3 assets. Off by default for both the screen saver
+    /// and the wallpaper until asked for. Packs without audio assets are
+    /// silent either way.
     public static var soundEnabled: Bool {
-        get { storedValue(forKey: "SnoopySoundEnabled") == nil || storedBool("SnoopySoundEnabled") }
+        get { storedBool("SnoopySoundEnabled") }
         set { defaults.set(newValue, forKey: "SnoopySoundEnabled") }
     }
     public static var wallpaperSoundEnabled: Bool {

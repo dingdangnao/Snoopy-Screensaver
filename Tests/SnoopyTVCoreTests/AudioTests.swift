@@ -834,7 +834,8 @@ final class AudioTests: XCTestCase {
 /// the temporary directory before anything else reads it, and skip rather
 /// than touch the user's real settings when that was not possible.
 final class SoundPreferenceTests: XCTestCase {
-    private static let keys = ["SnoopySoundEnabled", "SnoopyWallpaperSoundEnabled", "SnoopySoundVolume"]
+    private static let keys = ["SnoopySoundEnabled", "SnoopyWallpaperSoundEnabled", "SnoopySoundVolume",
+                               SnoopyPreferences.unifiedDisplaysEnabledKey]
     private static let isolatedSuite = FileManager.default.temporaryDirectory
         .appendingPathComponent("SnoopySoundPreferences-" + UUID().uuidString).path
     private static var previousSuite: String?
@@ -869,11 +870,20 @@ final class SoundPreferenceTests: XCTestCase {
         return SnoopyPreferences.defaults
     }
 
-    func testSoundDefaultsAreOnForSaverOffForWallpaperAtFullVolume() throws {
+    func testSoundDefaultsAreOffWithUnifiedDisplaysOnAtFullVolume() throws {
         _ = try isolatedDefaults()
-        XCTAssertTrue(SnoopyPreferences.soundEnabled)
+        XCTAssertFalse(SnoopyPreferences.soundEnabled)
         XCTAssertFalse(SnoopyPreferences.wallpaperSoundEnabled)
         XCTAssertEqual(SnoopyPreferences.soundVolume, 1)
+        XCTAssertTrue(SnoopyPreferences.unifiedDisplaysEnabled)
+        SnoopyPreferences.unifiedDisplaysEnabled = false
+        XCTAssertFalse(SnoopyPreferences.unifiedDisplaysEnabled)
+    }
+
+    func testSoundNeedsUnifiedDisplaysOnlyWithSeveralDisplays() {
+        XCTAssertTrue(SnoopyPreferences.soundAllowed(unifiedDisplays: false, displayCount: 1))
+        XCTAssertFalse(SnoopyPreferences.soundAllowed(unifiedDisplays: false, displayCount: 2))
+        XCTAssertTrue(SnoopyPreferences.soundAllowed(unifiedDisplays: true, displayCount: 2))
     }
 
     func testSoundSettingsRoundTrip() throws {

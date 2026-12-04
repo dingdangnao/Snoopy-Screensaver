@@ -11,8 +11,7 @@
 
 /* ---- Settings window: buttons ---- */
 
-"保存" = "저장";
-"取消" = "취소";
+"完成" = "완료";
 /* Hand-off sheet shown by the screen saver host */
 "关闭" = "닫기";
 /* Hand-off sheet: opens the settings window of the Snoopy app */
@@ -21,6 +20,7 @@
 /* ---- Settings window: Display & Sound section ---- */
 
 /* Section title */
+"通用" = "일반";
 "显示与声音" = "디스플레이 및 사운드";
 /* Checkbox */
 "显示菜单栏图标" = "메뉴 막대에서 아이콘 보기";
@@ -28,6 +28,7 @@
 "动态桌面" = "라이브 배경화면";
 /* Checkbox: every display plays the same scene at the same time */
 "统一显示器" = "모든 디스플레이 동기화";
+"（统一显示器关闭时不可用）" = "(‘모든 디스플레이 동기화’를 끄면 사용할 수 없음)";
 /* Checkbox and menu item */
 "开机启动" = "로그인 시 열기";
 /* Button and menu item: opens System Settings > General > Login Items */
@@ -231,3 +232,4 @@
 /* %@ is a file path */
 "素材索引中的路径无效：%@" = "에셋 인덱스의 경로가 유효하지 않음: %@";
 "未找到可播放的素材" = "재생 가능한 에셋을 찾을 수 없습니다";
+"正在保存…" = "저장 중…";

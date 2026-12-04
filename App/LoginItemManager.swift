@@ -14,14 +14,29 @@ enum LoginItemManager {
         return candidates.contains { $0.standardizedFileURL.resolvingSymlinksInPath() == application }
     }
 
+    /// A record left by an earlier build (once installed as SNOOPY.app) keeps
+    /// the bundle identifier, so SMAppService finds no item for this app and
+    /// refuses to register one (EPERM). Only resetting every login item clears
+    /// that record, so such installations get an ordinary per-user agent.
+    static let agentLabel = "com.dingdangnao.snoopy.companion.login"
+    static var agentURL: URL {
+        AssetPackSupport.userHomeURL.appendingPathComponent("Library/LaunchAgents/\(agentLabel).plist")
+    }
+
+    private static var agentIsInstalled: Bool {
+        guard let data = try? Data(contentsOf: agentURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let arguments = plist["ProgramArguments"] as? [String] else { return false }
+        return arguments.contains(Bundle.main.bundleURL.path)
+    }
+
     static var status: String {
         guard isInstalledApplication else { return "unavailable" }
         switch SMAppService.mainApp.status {
         case .enabled: return "enabled"
-        case .notRegistered: return "notRegistered"
         case .requiresApproval: return "requiresApproval"
-        case .notFound: return "notFound"
-        @unknown default: return "unavailable"
+        case .notRegistered, .notFound: return agentIsInstalled ? "enabled" : "notRegistered"
+        @unknown default: return agentIsInstalled ? "enabled" : "unavailable"
         }
     }
 
@@ -32,12 +47,43 @@ enum LoginItemManager {
         }
         let service = SMAppService.mainApp
         if enabled {
-            guard service.status != .enabled, service.status != .requiresApproval else { return }
-            try service.register()
+            guard service.status != .enabled, service.status != .requiresApproval else {
+                try? removeAgent()
+                return
+            }
+            do {
+                try service.register()
+                try? removeAgent()
+            } catch {
+                try installAgent()
+            }
         } else {
-            guard service.status != .notRegistered, service.status != .notFound else { return }
-            try service.unregister()
+            if service.status == .enabled || service.status == .requiresApproval {
+                try service.unregister()
+            }
+            try removeAgent()
         }
+    }
+
+    private static func installAgent() throws {
+        // open -g launches through LaunchServices without taking focus; the
+        // argument tells the app it was started at login.
+        let plist: [String: Any] = [
+            "Label": agentLabel,
+            "ProgramArguments": ["/usr/bin/open", "-g", Bundle.main.bundleURL.path, "--args", "--background"],
+            "RunAtLoad": true,
+            "LimitLoadToSessionType": "Aqua",
+            "ProcessType": "Interactive",
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try FileManager.default.createDirectory(at: agentURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: agentURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: agentURL.path)
+    }
+
+    private static func removeAgent() throws {
+        do { try FileManager.default.removeItem(at: agentURL) }
+        catch CocoaError.fileNoSuchFile { }
     }
 
     static func openSettings() { SMAppService.openSystemSettingsLoginItems() }

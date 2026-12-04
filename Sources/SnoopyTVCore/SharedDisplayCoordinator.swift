@@ -113,6 +113,13 @@ public final class SharedDisplayCoordinator {
         return snapshot.revision
     }
 
+    /// True while a restart this instance requested has not yet been
+    /// consumed by the leader.
+    public func hasPendingRestartRequest() -> Bool {
+        ownRequests = ownRequests.filter { FileManager.default.fileExists(atPath: $0.path) }
+        return !ownRequests.isEmpty
+    }
+
     public func requestRestart() throws {
         guard !stopped else { return }
         let request = requestDirectory.appendingPathComponent(UUID().uuidString + ".request")

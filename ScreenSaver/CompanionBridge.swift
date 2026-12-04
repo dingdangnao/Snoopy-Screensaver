@@ -7,6 +7,13 @@ enum SnoopyCompanionBridge {
     static let notification = Notification.Name("com.dingdangnao.snoopy.companion.command")
     static let stateNotification = Notification.Name("com.dingdangnao.snoopy.companion.state")
     static let settingsPresentedNotification = Notification.Name("com.dingdangnao.snoopy.companion.settingsPresented")
+    /// Sound or volume changed in settings; playing views apply it at once.
+    static let soundSettingsNotification = Notification.Name("com.dingdangnao.snoopy.soundSettingsChanged")
+
+    static func postSoundSettingsChanged() {
+        DistributedNotificationCenter.default().postNotificationName(
+            soundSettingsNotification, object: nil, userInfo: nil, deliverImmediately: true)
+    }
     static let identifier = "com.dingdangnao.snoopy.companion"
     static var isCompanion: Bool { Bundle.main.bundleIdentifier == identifier }
     static var isDisabled: Bool { ProcessInfo.processInfo.environment["SNOOPY_DISABLE_COMPANION"] == "1" }

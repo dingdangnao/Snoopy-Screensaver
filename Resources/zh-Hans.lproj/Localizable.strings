@@ -11,8 +11,7 @@
 
 /* ---- Settings window: buttons ---- */
 
-"保存" = "保存";
-"取消" = "取消";
+"完成" = "完成";
 /* Hand-off sheet shown by the screen saver host */
 "关闭" = "关闭";
 /* Hand-off sheet: opens the settings window of the Snoopy app */
@@ -21,6 +20,7 @@
 /* ---- Settings window: Display & Sound section ---- */
 
 /* Section title */
+"通用" = "通用";
 "显示与声音" = "显示与声音";
 /* Checkbox */
 "显示菜单栏图标" = "显示菜单栏图标";
@@ -28,6 +28,7 @@
 "动态桌面" = "动态桌面";
 /* Checkbox: every display plays the same scene at the same time */
 "统一显示器" = "统一显示器";
+"（统一显示器关闭时不可用）" = "（统一显示器关闭时不可用）";
 /* Checkbox and menu item */
 "开机启动" = "开机启动";
 /* Button and menu item: opens System Settings > General > Login Items */
@@ -231,3 +232,4 @@
 /* %@ is a file path */
 "素材索引中的路径无效：%@" = "素材索引中的路径无效：%@";
 "未找到可播放的素材" = "未找到可播放的素材";
+"正在保存…" = "正在保存…";

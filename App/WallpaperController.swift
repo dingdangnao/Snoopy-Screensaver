@@ -21,10 +21,19 @@ final class WallpaperController {
     private var saverType: ScreenSaverView.Type?
     private var observers: [NSObjectProtocol] = []
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var distributedObservers: [NSObjectProtocol] = []
     private var reconcileWork: DispatchWorkItem?
     private var sleeping = false
     private var sessionActive = true
     private var screenSaverActive = false
+    /// Why the desktop keeps playing while the saver or lock screen covers it.
+    /// Restarting only once the desktop was uncovered showed a black frame,
+    /// a frozen frame, then motion: a saver exit can uncover it in 0.3 s.
+    private enum CoveredPlayback { case saverRunning, uncovering }
+    private var coveredPlayback: CoveredPlayback?
+    private var saverHasCoveredDesktop = false
+    private var coveredTimeout: DispatchWorkItem?
+    private var timeline: [String] = []
     private(set) var enabled = false
     private(set) var errorTitle: String?
     var onChange: (() -> Void)?
@@ -45,7 +54,13 @@ final class WallpaperController {
         }
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
             workspaceObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sleeping = false; self?.reconcileDisplays() }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.sleeping = false
+                    // Waking usually shows the lock screen; be ready under it.
+                    self.beginUncovering("wake")
+                    self.reconcileDisplays()
+                }
             })
         }
         workspaceObservers.append(workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -56,6 +71,25 @@ final class WallpaperController {
         })
         workspaceObservers.append(workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleVisibilityUpdate() }
+        })
+        let distributed = DistributedNotificationCenter.default()
+        distributedObservers.append(distributed.addObserver(
+            forName: Notification.Name("com.apple.screensaver.willstop"), object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.beginUncovering("saver willstop"); self?.updatePlayback() }
+        })
+        distributedObservers.append(distributed.addObserver(
+            forName: Notification.Name("com.apple.screensaver.didstart"), object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.note("saver didstart")
+                self.coveredTimeout?.cancel()
+                self.coveredTimeout = nil
+                self.coveredPlayback = .saverRunning
+                self.saverHasCoveredDesktop = false
+                self.updatePlayback()
+            }
         })
     }
 
@@ -70,7 +104,37 @@ final class WallpaperController {
     func setScreenSaverActive(_ value: Bool) {
         guard screenSaverActive != value else { return }
         screenSaverActive = value
+        note(value ? "saver usage active" : "saver usage ended")
         updatePlayback()
+    }
+
+    /// From willstop (or a wake) until a desktop window is uncovered.
+    private func beginUncovering(_ reason: String) {
+        note(reason)
+        coveredPlayback = .uncovering
+        coveredTimeout?.cancel()
+        // A lock screen left up has no reason to keep the hidden desktop
+        // playing; after this the ordinary visibility rules apply again.
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.note("covered playback timeout")
+            self.endCoveredPlayback()
+            self.updatePlayback()
+        }
+        coveredTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: timeout)
+    }
+
+    private func endCoveredPlayback() {
+        coveredPlayback = nil
+        saverHasCoveredDesktop = false
+        coveredTimeout?.cancel()
+        coveredTimeout = nil
+    }
+
+    private func note(_ event: String) {
+        timeline.append(String(format: "%.3f %@", ProcessInfo.processInfo.systemUptime, event))
+        if timeline.count > 40 { timeline.removeFirst(timeline.count - 40) }
     }
 
     var hasRunningPlayback: Bool { surfaces.values.contains(where: \.playing) }
@@ -100,6 +164,8 @@ final class WallpaperController {
             "sleeping": sleeping,
             "sessionActive": sessionActive,
             "screenSaverActive": screenSaverActive,
+            "coveredPlayback": coveredPlayback.map { "\($0)" } ?? "",
+            "timeline": timeline,
             "windows": surfaces.map { id, surface -> [String: Any] in
                 var row: [String: Any] = [
                     "displayID": id, "windowNumber": surface.window.windowNumber,
@@ -122,11 +188,14 @@ final class WallpaperController {
         enabled = false
         reconcileWork?.cancel()
         reconcileWork = nil
+        endCoveredPlayback()
         removeAllSurfaces()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
         workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         workspaceObservers.removeAll()
+        distributedObservers.forEach(DistributedNotificationCenter.default().removeObserver)
+        distributedObservers.removeAll()
     }
 
     private func loadSaverType() throws -> ScreenSaverView.Type {
@@ -201,10 +270,24 @@ final class WallpaperController {
     private func updatePlayback() {
         reconcileWork = nil
         guard enabled else { return }
-        let allowed = !sleeping && sessionActive && !screenSaverActive
-        for surface in surfaces.values {
-            let visible = allowed && surface.window.occlusionState.contains(.visible)
+        // Once a desktop window is uncovered after the saver, it is over. A
+        // running saver counts only after it has covered the desktop, so a
+        // missed willstop cannot leave the desktop muted and always playing.
+        let anyVisible = surfaces.values.contains(where: { $0.window.occlusionState.contains(.visible) })
+        if coveredPlayback == .saverRunning, !anyVisible { saverHasCoveredDesktop = true }
+        if anyVisible, coveredPlayback == .uncovering
+            || (coveredPlayback == .saverRunning && saverHasCoveredDesktop) {
+            note("desktop uncovered")
+            endCoveredPlayback()
+        }
+        let covered = coveredPlayback != nil
+        let allowed = !sleeping && sessionActive && (!screenSaverActive || covered)
+        for (id, surface) in surfaces {
+            let visible = allowed && (covered || surface.window.occlusionState.contains(.visible))
+            // Only the saver is heard while it, or the lock screen, is up.
+            setSoundSuppressed(covered, on: surface.saver)
             if visible && !surface.playing {
+                note("start display \(id)\(covered ? " (covered)" : "")")
                 do {
                     if surface.saver == nil {
                         let type = try loadSaverType()
@@ -215,16 +298,24 @@ final class WallpaperController {
                         surface.window.contentView = saver
                         surface.saver = saver
                     }
+                    setSoundSuppressed(covered, on: surface.saver)
                     surface.saver?.startAnimation()
                     surface.playing = true
                     errorTitle = nil
                 } catch { errorTitle = L("壁纸加载失败") }
             } else if !visible && surface.playing {
+                note("stop display \(id)")
                 surface.saver?.stopAnimation()
                 surface.playing = false
             }
         }
         onChange?()
+    }
+
+    /// An older installed saver may not have the property; KVC would throw.
+    private func setSoundSuppressed(_ value: Bool, on saver: ScreenSaverView?) {
+        guard let saver, saver.responds(to: NSSelectorFromString("setHostSuppressesSound:")) else { return }
+        saver.setValue(value, forKey: "hostSuppressesSound")
     }
 
     private func destroy(_ surface: Surface) {

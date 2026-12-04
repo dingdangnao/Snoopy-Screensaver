@@ -25,15 +25,24 @@
 
 需要 macOS 14 或更高版本（Apple Silicon 或 Intel）。
 
-1. 下载安装包并双击 `.pkg`：
-   * [Google Drive](https://drive.google.com/file/d/1fQ71mFGFd0zQn8ZsFuwxf8RUbOHvIDaK/view?usp=share_link)
-   * [百度网盘](https://pan.baidu.com/s/10Dl-x6IbCMjiF4KaGjAFfg?pwd=zzdh)，提取码：`zzdh`
-   * [夸克网盘](https://pan.quark.cn/s/9e4df0fc428d?pwd=bNty)，提取码：`bNty`
-2. 下载素材包（约 **9 GB**，本仓库不托管任何媒体素材）：
-   * [百度网盘](https://pan.baidu.com/s/1X-2haBijT3gbVrWHZVCkgg?pwd=b87q)，提取码：`b87q`
-   * [夸克网盘](https://pan.quark.cn/s/ac22a74b7191)，提取码：`TMHf`
-   * [Google Drive](https://drive.google.com/file/d/1eqQXBNgrY4WgHfRnohuviwdT18fSeQSv/view?usp=drive_link)
-3. 解压后将 `AssetPack` 文件夹放入 `~/Library/Application Support/Snoopy/`，使 `AssetPack/` 中包含 `asset-index.json`（本仓库 `Resources/` 中也有）与 `SnoopyAssets/`。安装完成后会自动打开 Snoopy 设置，找到素材前会显示“打开目录”按钮。
+安装包和素材包均已放置在网盘文件夹中：
+
+* [Google Drive](https://drive.google.com/drive/folders/1BqMdResB0hqw-3jT-A-ECue_te9-zqjK?usp=share_link)
+* [百度网盘](https://pan.baidu.com/s/1EB9CyB1AxQBHx2dYaaEtvA?pwd=w6aa)，提取码：`w6aa`
+* [夸克网盘](https://pan.quark.cn/s/4eadaf761e47?pwd=DCt4)，提取码：`DCt4`
+
+需要下载其中的两个文件：
+
+* **安装包**：最新的 `Snoopy-2.0.xxx.pkg`。
+* **素材包**：`Snoopy-AssetPack-2.0-Beta.zip`，约 **9 GB**。本仓库不托管任何媒体素材。
+
+下载完成后：
+
+1. 双击 `.pkg` 安装，完成后会自动打开 Snoopy 设置。
+2. 解压素材包，将 `AssetPack` 文件夹放入 `~/Library/Application Support/Snoopy/`，使 `AssetPack/` 中包含 `asset-index.json`（本仓库 `Resources/` 中也有）与 `SnoopyAssets/`。找到素材前，设置窗口会显示“打开目录”按钮。
+3. 打开「系统设置 → 墙纸 → 屏幕保护程序」，在“其他”中选择 Snoopy。
+
+<br>
 
 素材包已包含原有素材、tvOS 27.3 Beta 3 新增的两个有声素材包（`BDL_000_CORE_4K_v22`、`BDL_Build_OnDevice_4K_v19`）和代理视频。本仓库的 `asset-index.json` 同时覆盖新旧两代素材：只装旧素材包照常静音播放，新旧都装时同一场景优先使用带声音的新版本。
 
@@ -52,8 +61,8 @@
 可从 `Snoopy.app`、Spotlight、菜单栏图标或屏保选项打开设置。
 
 * **动态桌面**：在设置或菜单栏中开启后，在桌面图标后播放场景；菜单里的“下一个场景”会走完整转场切换到下一个场景。睡眠、屏保运行或桌面被完全遮挡时暂停。
-* **统一显示器**：所有显示器播放同一个场景（默认关闭）。
-* **声音**：支持 tvOS 27.3 Beta 3 的有声素材。Apple 目前只给一部分素材配了声音：10 个场景动画，以及角色动作、转场和访客；其余内容仍然静音播放。待机场景还会按地点（后院或树林）、季节和白天黑夜搭配环境声。屏保默认开启、动态桌面默认关闭，音量可调；多台显示器只有一台出声。
+* **统一显示器**：所有显示器播放同一个场景（默认开启）。
+* **声音**：支持 tvOS 27.3 Beta 3 的有声素材。Apple 目前只给一部分素材配了声音：10 个场景动画，以及角色动作、转场和访客；其余内容仍然静音播放。待机场景还会按地点（后院或树林）、季节和白天黑夜搭配环境声。屏保和动态桌面默认都不出声，开启后音量可调。多台显示器时需要开启「统一显示器」才能开启声音，并且只有一台出声。
 * **天气联动**：设置天气平台和位置后，下雨、下雪、刮风等场景会跟随当地天气出现。支持 Open-Meteo（无需密钥）、彩云天气（Token）、和风天气（API Key + API Host）、OpenWeather（API Key）。凭据保存在钥匙串；更新频率 1 / 3 / 5 / 8 / 12 小时；可跟随系统位置或填写城市。
 * **菜单栏图标**：显示位置、天气和更新时间，并可开始或停止壁纸。隐藏图标且关闭壁纸后，程序空闲时自动退出。
 * **开机启动**：默认关闭。

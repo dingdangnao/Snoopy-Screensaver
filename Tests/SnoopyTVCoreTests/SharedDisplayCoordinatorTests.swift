@@ -87,6 +87,31 @@ final class SharedDisplayCoordinatorTests: XCTestCase {
         }
     }
 
+    func testFollowerCanRenewARestartItMissed() throws {
+        try temporary { directory in
+            let leader = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            let follower = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            defer { leader.stop(); follower.stop() }
+            XCTAssertTrue(follower.hasPendingRestartRequest(), "Joining asks for a restart")
+            XCTAssertEqual(try leader.poll()?.restartRequested, true)
+            XCTAssertFalse(follower.hasPendingRestartRequest(), "The leader consumed it")
+
+            // The leader publishes twice before the follower looks; the
+            // follower only sees a continuation of a session it never began.
+            try leader.publish(Data("fresh session".utf8))
+            let latest = try leader.publish(Data("continuation".utf8))
+            XCTAssertEqual(try follower.poll()?.revision, latest)
+
+            try follower.requestRestart()
+            XCTAssertTrue(follower.hasPendingRestartRequest())
+            XCTAssertNil(try follower.poll(), "Wait for the renewed restart")
+            XCTAssertEqual(try leader.poll()?.restartRequested, true)
+            XCTAssertFalse(follower.hasPendingRestartRequest())
+            let restarted = try leader.publish(Data("fresh again".utf8))
+            XCTAssertEqual(try follower.poll()?.revision, restarted)
+        }
+    }
+
     func testGroupsAreIndependentAndRuntimeFilesArePrivate() throws {
         try temporary { directory in
             let wallpaper = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")

@@ -440,12 +440,12 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 203;
+				CURRENT_PROJECT_VERSION = 204;
 				DEAD_CODE_STRIPPING = YES;
 				INFOPLIST_FILE = ScreenSaver/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Snoopy;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.004;
+				MARKETING_VERSION = 2.0.005;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dingdangnao.screensaver.snoopy;
 				PRODUCT_NAME = Snoopy;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -462,7 +462,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 203;
+				CURRENT_PROJECT_VERSION = 204;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				"DEVELOPMENT_TEAM[sdk=macosx*]" = HUR49FVWF4;
@@ -471,7 +471,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Snoopy;
 				INSTALL_PATH = "/Library/Screen Savers";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.004;
+				MARKETING_VERSION = 2.0.005;
 				OTHER_CODE_SIGN_FLAGS = "--timestamp";
 				PRODUCT_BUNDLE_IDENTIFIER = com.dingdangnao.screensaver.snoopy;
 				PRODUCT_NAME = Snoopy;

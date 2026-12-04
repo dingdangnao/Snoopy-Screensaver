@@ -507,7 +507,9 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.level = .normal
-        panel.collectionBehavior = [.managed, .participatesInCycle]
+        // The window is kept between openings; without this, reopening it
+        // switches back to the desktop (Space) where it was first shown.
+        panel.collectionBehavior = [.moveToActiveSpace, .managed, .participatesInCycle]
         panel.isExcludedFromWindowsMenu = false
         panel.sharingType = .readOnly
         panel.contentView = SnoopyConfigurationBackgroundView(frame: panel.contentView?.bounds ?? .zero)

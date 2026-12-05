@@ -27,6 +27,8 @@ final class WallpaperController {
     private var sleeping = false
     private var sessionActive = true
     private var screenSaverActive = false
+    private var liveMirrorRequests: [UInt32: Date] = [:]
+    private var liveMirrorTimer: Timer?
     /// Why the desktop keeps playing while the saver or lock screen covers it.
     /// Restarting only once the desktop was uncovered showed a black frame,
     /// a frozen frame, then motion: a saver exit can uncover it in 0.3 s.
@@ -87,6 +89,23 @@ final class WallpaperController {
             MainActor.assumeIsolated { self?.scheduleVisibilityUpdate() }
         })
         let distributed = DistributedNotificationCenter.default()
+        distributedObservers.append(distributed.addObserver(
+            forName: SnoopyCompanionBridge.liveMirrorRequest, object: nil, queue: .main
+        ) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let self, self.enabled, SnoopyPreferences.liveContinuityEnabled,
+                      let value = notification.object as? String, let id = UInt32(value), self.surfaces[id] != nil else { return }
+                self.liveMirrorRequests[id] = .now
+                if self.liveMirrorTimer == nil {
+                    let timer = Timer(timeInterval: 1.0 / 24, repeats: true) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.publishLiveMirrorFrames() }
+                    }
+                    self.liveMirrorTimer = timer
+                    RunLoop.main.add(timer, forMode: .common)
+                }
+                self.updatePlayback()
+            }
+        })
         distributedObservers.append(distributed.addObserver(
             forName: Notification.Name("com.apple.screensaver.willstop"), object: nil, queue: .main
         ) { [weak self] _ in
@@ -331,7 +350,9 @@ final class WallpaperController {
             endCoveredPlayback()
         }
         let covered = coveredPlayback != nil
-        let allowed = !sleeping && sessionActive && (!screenSaverActive || covered)
+        let mirroring = SnoopyPreferences.liveContinuityEnabled && !liveMirrorRequests.isEmpty
+        let continuous = SnoopyPreferences.liveContinuityEnabled
+        let allowed = !sleeping && (sessionActive || continuous) && (!screenSaverActive || covered || mirroring)
         for (id, surface) in surfaces {
             // A display on another desktop (Space) or under a full-screen app
             // keeps playing. Stopping it showed black on every switch back,
@@ -339,7 +360,7 @@ final class WallpaperController {
             let shouldPlay = allowed
             // Only the saver is heard while it, or the lock screen, is up.
             setSoundSuppressed(covered, on: surface.saver)
-            setPowerSaving(powerSaving, on: surface.saver)
+            setPowerSaving(powerSaving && !SnoopyPreferences.liveContinuityEnabled, on: surface.saver)
             if shouldPlay && !surface.playing {
                 note("start display \(id)\(covered ? " (covered)" : "")")
                 do {
@@ -353,7 +374,7 @@ final class WallpaperController {
                         surface.saver = saver
                     }
                     setSoundSuppressed(covered, on: surface.saver)
-                    setPowerSaving(powerSaving, on: surface.saver)
+                    setPowerSaving(powerSaving && !SnoopyPreferences.liveContinuityEnabled, on: surface.saver)
                     surface.saver?.startAnimation()
                     surface.playing = true
                     errorTitle = nil
@@ -368,6 +389,32 @@ final class WallpaperController {
     }
 
     /// An older installed saver may not have the property; KVC would throw.
+    private func publishLiveMirrorFrames() {
+        let now = Date()
+        liveMirrorRequests = liveMirrorRequests.filter { now.timeIntervalSince($0.value) < 2 }
+        guard enabled, SnoopyPreferences.liveContinuityEnabled, !sleeping,
+              !liveMirrorRequests.isEmpty else {
+            liveMirrorTimer?.invalidate()
+            liveMirrorTimer = nil
+            liveMirrorRequests.removeAll()
+            for surface in surfaces.values {
+                guard let saver = surface.saver, saver.responds(to: NSSelectorFromString("endLiveMirrorCapture")) else { continue }
+                saver.perform(NSSelectorFromString("endLiveMirrorCapture"))
+            }
+            return
+        }
+        for id in Array(liveMirrorRequests.keys) {
+            guard let saver = surfaces[id]?.saver, saver.responds(to: NSSelectorFromString("liveMirrorFrame")),
+                  let data = saver.value(forKey: "liveMirrorFrame") as? Data else { continue }
+            let url = SnoopyCompanionBridge.liveMirrorURL(displayID: id)
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                try data.write(to: url, options: .atomic)
+            } catch { note("live mirror write failed"); liveMirrorRequests.removeValue(forKey: id) }
+        }
+    }
+
     private func setSoundSuppressed(_ value: Bool, on saver: ScreenSaverView?) {
         guard let saver, saver.responds(to: NSSelectorFromString("setHostSuppressesSound:")) else { return }
         saver.setValue(value, forKey: "hostSuppressesSound")
@@ -388,6 +435,9 @@ final class WallpaperController {
     }
 
     private func removeAllSurfaces() {
+        liveMirrorTimer?.invalidate()
+        liveMirrorTimer = nil
+        liveMirrorRequests.removeAll()
         surfaces.values.forEach(destroy)
         surfaces.removeAll()
     }

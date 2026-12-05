@@ -4,6 +4,10 @@ import Darwin
 
 /// Non-secret, per-user coordination between Apple's saver host and our app.
 enum SnoopyCompanionBridge {
+    static let liveMirrorRequest = Notification.Name("com.dingdangnao.snoopy.liveMirror.request")
+    static func liveMirrorURL(displayID: UInt32) -> URL {
+        runtimeRoot.appendingPathComponent("LiveMirror/\(displayID).jpg")
+    }
     static let notification = Notification.Name("com.dingdangnao.snoopy.companion.command")
     static let stateNotification = Notification.Name("com.dingdangnao.snoopy.companion.state")
     static let settingsPresentedNotification = Notification.Name("com.dingdangnao.snoopy.companion.settingsPresented")

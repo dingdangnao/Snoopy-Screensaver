@@ -3,6 +3,148 @@ import Cocoa
 import CoreVideo
 import ImageIO
 import ScreenSaver
+import CoreImage
+
+/// Samples only this renderer's own layers, never the user's screen. Video
+/// layers need explicit pixel outputs because CALayer.render omits them.
+private final class SnoopyLiveFrameCapture {
+    private final class Tap {
+        weak var item: AVPlayerItem?
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        var image: CGImage?
+        init(_ item: AVPlayerItem) {
+            self.item = item
+            output.suppressesPlayerRendering = false
+            item.add(output)
+        }
+        deinit { item?.remove(output) }
+    }
+    private let context = CIContext()
+    private var taps: [ObjectIdentifier: Tap] = [:]
+    private var seen = Set<ObjectIdentifier>()
+    private var waitingForVideo = false
+
+    func frame(from layer: CALayer, size: NSSize) -> Data? {
+        seen.removeAll(keepingCapacity: true)
+        waitingForVideo = false
+        let copy = clone(layer)
+        taps = taps.filter { seen.contains($0.key) }
+        guard !waitingForVideo, size.width > 0, size.height > 0 else { return nil }
+        let scale = min(1, 1920 / size.width, 1080 / size.height)
+        let width = max(1, Int(size.width * scale)), height = max(1, Int(size.height * scale))
+        guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                     bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        bitmap.scaleBy(x: scale, y: scale)
+        copy.render(in: bitmap)
+        guard let image = bitmap.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.88])
+    }
+
+    private func clone(_ source: CALayer) -> CALayer {
+        let displayed = source.presentation() ?? source
+        let copy = CALayer()
+        copy.bounds = displayed.bounds
+        copy.position = displayed.position
+        copy.anchorPoint = displayed.anchorPoint
+        copy.transform = displayed.transform
+        copy.sublayerTransform = displayed.sublayerTransform
+        copy.opacity = displayed.opacity
+        copy.isHidden = displayed.isHidden
+        copy.zPosition = displayed.zPosition
+        copy.backgroundColor = displayed.backgroundColor
+        copy.cornerRadius = displayed.cornerRadius
+        copy.masksToBounds = displayed.masksToBounds
+        copy.contents = displayed.contents
+        copy.contentsRect = displayed.contentsRect
+        copy.contentsCenter = displayed.contentsCenter
+        copy.contentsScale = displayed.contentsScale
+        copy.contentsGravity = displayed.contentsGravity
+        if let video = source as? AVPlayerLayer, let item = video.player?.currentItem, !displayed.isHidden {
+            let key = ObjectIdentifier(item)
+            seen.insert(key)
+            let tap = taps[key] ?? Tap(item)
+            taps[key] = tap
+            let time = tap.output.itemTime(forHostTime: CACurrentMediaTime())
+            if ProcessInfo.processInfo.environment["SNOOPY_LIVE_CAPTURE_DEBUG"] == "1", tap.image == nil {
+                NSLog("LiveMirror tap time=%.3f current=%.3f rate=%.2f status=%ld new=%d", time.seconds,
+                      item.currentTime().seconds, video.player?.rate ?? 0, item.status.rawValue,
+                      tap.output.hasNewPixelBuffer(forItemTime: time))
+            }
+            if let pixel = tap.output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) {
+                let image = CIImage(cvPixelBuffer: pixel)
+                tap.image = context.createCGImage(image, from: image.extent)
+            }
+            copy.contents = tap.image
+            copy.contentsGravity = video.videoGravity == .resizeAspectFill ? .resizeAspectFill
+                : video.videoGravity == .resizeAspect ? .resizeAspect : .resize
+            if tap.image == nil { waitingForVideo = true }
+        }
+        if let mask = source.mask { copy.mask = clone(mask) }
+        for child in source.sublayers ?? [] { copy.addSublayer(clone(child)) }
+        return copy
+    }
+}
+
+/// Read-only client for the companion's continuous renderer. Both surfaces
+/// therefore display one timeline, rather than independently choosing scenes.
+private final class SnoopyLiveMirrorView: NSView {
+    private var timer: Timer?
+    private var lastRequest = Date.distantPast
+    private var lastFrame = Date.distantPast
+    private var displayedFrameDate = Date.distantPast
+    private(set) var frameCount = 0
+    private let beganAt = Date()
+    var onFailure: (() -> Void)?
+    private var displayID: UInt32 {
+        (window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.contentsGravity = .resize
+        autoresizingMask = [.width, .height]
+        let timer = Timer(timeInterval: 1.0 / 24, repeats: true) { [weak self] _ in self?.tick() }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+    required init?(coder: NSCoder) { nil }
+    func stop() { timer?.invalidate(); timer = nil }
+    deinit { timer?.invalidate() }
+
+    private func tick() {
+        let now = Date()
+        if now.timeIntervalSince(lastRequest) > 0.5 {
+            lastRequest = now
+            DistributedNotificationCenter.default().postNotificationName(
+                SnoopyCompanionBridge.liveMirrorRequest, object: String(displayID), userInfo: nil, deliverImmediately: true)
+        }
+        let url = SnoopyCompanionBridge.liveMirrorURL(displayID: displayID)
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let modified = attributes[.modificationDate] as? Date, modified > beganAt,
+           modified != displayedFrameDate, now.timeIntervalSince(modified) < 2,
+           let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.contents = image
+            CATransaction.commit()
+            displayedFrameDate = modified
+            lastFrame = now
+            frameCount += 1
+        }
+        // No companion, unreadable file, sleep or a renderer failure: use
+        // the ordinary saver, never leave a frozen/black screen indefinitely.
+        if now.timeIntervalSince(max(beganAt, lastFrame)) > 4 {
+            stop()
+            onFailure?()
+        }
+    }
+}
 
 /// AppKit owns a view's backing contents and may clear them during a redraw.
 /// Keep decoded sequence frames on a separate layer throughout that redraw.
@@ -359,6 +501,16 @@ final class SnoopySaverView: ScreenSaverView {
     private var isPlaying = false
     private var isStopping = true
     private var currentAssetID: String?
+    private var liveFrameCapture: SnoopyLiveFrameCapture?
+    private var liveMirrorView: SnoopyLiveMirrorView?
+
+    @objc var liveMirrorFrame: Data? {
+        guard !isStopping, let layer else { return nil }
+        if liveFrameCapture == nil { liveFrameCapture = SnoopyLiveFrameCapture() }
+        return liveFrameCapture?.frame(from: layer, size: bounds.size)
+    }
+
+    @objc func endLiveMirrorCapture() { liveFrameCapture = nil }
     private var startupFadeView: NSView?
     /// Set by the wallpaper host while the saver or lock screen covers it.
     @objc var hostSuppressesSound = false {
@@ -460,6 +612,22 @@ final class SnoopySaverView: ScreenSaverView {
         guard store != nil else {
             showMissingAssets()
             startMissingAssetsMonitoring()
+            return
+        }
+        if !isPreview, !SnoopyCompanionBridge.isCompanion, SnoopyPreferences.liveContinuityEnabled,
+           SnoopyPreferences.wallpaperEnabled,
+           NSRunningApplication.runningApplications(withBundleIdentifier: SnoopyCompanionBridge.identifier).contains(where: { !$0.isTerminated }) {
+            let mirror = SnoopyLiveMirrorView(frame: bounds)
+            liveMirrorView = mirror
+            addSubview(mirror)
+            isPlaying = true
+            mirror.onFailure = { [weak self, weak mirror] in
+                guard let self, !self.isStopping, self.liveMirrorView === mirror else { return }
+                mirror?.removeFromSuperview()
+                self.liveMirrorView = nil
+                self.isPlaying = false
+                self.beginAvailablePlayback()
+            }
             return
         }
         beginAvailablePlayback()
@@ -1027,6 +1195,10 @@ final class SnoopySaverView: ScreenSaverView {
 
     override func stopAnimation() {
         isStopping = true
+        liveMirrorView?.stop()
+        liveMirrorView?.removeFromSuperview()
+        liveMirrorView = nil
+        liveFrameCapture = nil
         endStillMode()
         if let screenSaverStopObserver { DistributedNotificationCenter.default().removeObserver(screenSaverStopObserver) }
         screenSaverStopObserver = nil
@@ -1086,6 +1258,8 @@ final class SnoopySaverView: ScreenSaverView {
         let allPlayers = [player, retiringCompositePlayer, visitorPlayer, backgroundVideoPlayer]
             .compactMap { $0 } + transitionPlayers + retiringTransitionPlayers
         return [
+            "liveMirror": liveMirrorView != nil,
+            "liveMirrorFrames": liveMirrorView?.frameCount ?? 0,
             "stopped": isStopping,
             "assetsAvailable": store != nil,
             "missingAssetsVisible": missingAssetsView != nil,

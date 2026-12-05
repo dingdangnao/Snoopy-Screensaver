@@ -288,6 +288,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     private let menuSwitch = NSSwitch()
     private let wallpaperSwitch = NSSwitch()
     private let powerSavingSwitch = NSSwitch()
+    private let liveContinuitySwitch = NSSwitch()
     private let unifiedDisplaysSwitch = NSSwitch()
     /// Shown after the sound titles while several displays play different scenes.
     private let saverSoundNote = NSTextField(labelWithString: L("（统一显示器关闭时不可用）"))
@@ -469,11 +470,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         title.font = .systemFont(ofSize: 18, weight: .semibold)
         let sourceInfo = sourceImage.deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("App/Info.plist")
-        let sourceVersion = (try? Data(contentsOf: sourceInfo)).flatMap {
-            (try? PropertyListSerialization.propertyList(from: $0, format: nil)) as? [String: Any]
-        }?["CFBundleShortVersionString"] as? String
         let versionString = Bundle(for: Self.self).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            ?? sourceVersion ?? "—"
+            ?? (try? Data(contentsOf: sourceInfo)).flatMap {
+                (try? PropertyListSerialization.propertyList(from: $0, format: nil)) as? [String: Any]
+            }?["CFBundleShortVersionString"] as? String ?? "—"
         let version = NSTextField(labelWithString: "v\(versionString)")
         version.identifier = NSUserInterfaceItemIdentifier("settings.version")
         version.font = .systemFont(ofSize: 12)
@@ -519,13 +519,13 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         panel.isExcludedFromWindowsMenu = false
         panel.sharingType = .readOnly
         panel.contentView = SnoopyConfigurationBackgroundView(frame: panel.contentView?.bounds ?? .zero)
-        for toggle in [weatherSwitch, autoLocationSwitch, menuSwitch, wallpaperSwitch, powerSavingSwitch,
+        for toggle in [weatherSwitch, autoLocationSwitch, menuSwitch, wallpaperSwitch, powerSavingSwitch, liveContinuitySwitch,
                        unifiedDisplaysSwitch, loginItemSwitch, soundSwitch, wallpaperSoundSwitch] {
             toggle.controlSize = .small
             toggle.target = self
         }
         // Every choice applies as it is made.
-        for toggle in [menuSwitch, wallpaperSwitch, powerSavingSwitch, unifiedDisplaysSwitch,
+        for toggle in [menuSwitch, wallpaperSwitch, powerSavingSwitch, liveContinuitySwitch, unifiedDisplaysSwitch,
                        soundSwitch, wallpaperSoundSwitch] {
             toggle.action = #selector(applyDisplaySettings(_:))
         }
@@ -606,6 +606,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         unifiedDisplaysRow = row(L("统一显示器"), [unifiedDisplaysSwitch])
         displaySection = section(L("显示与声音"), identifier: "settings.display", rows: [
             row(L("动态桌面"), [wallpaperSwitch]),
+            row(L("桌面与屏保连续播放（实验）"), [liveContinuitySwitch]),
             row(L("使用电池时开启省电模式"), [powerSavingSwitch]),
             unifiedDisplaysRow,
             row(L("屏保声音"), detail: saverSoundNote, [soundSwitch]),
@@ -751,6 +752,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         menuSwitch.state = SnoopyPreferences.menuBarIconVisible ? .on : .off
         wallpaperSwitch.state = SnoopyPreferences.wallpaperEnabled ? .on : .off
         powerSavingSwitch.state = SnoopyPreferences.wallpaperPowerSavingOnBattery ? .on : .off
+        liveContinuitySwitch.state = SnoopyPreferences.liveContinuityEnabled ? .on : .off
         unifiedDisplaysSwitch.state = SnoopyPreferences.unifiedDisplaysEnabled ? .on : .off
         soundSwitch.state = SnoopyPreferences.soundEnabled ? .on : .off
         wallpaperSoundSwitch.state = SnoopyPreferences.wallpaperSoundEnabled ? .on : .off
@@ -898,6 +900,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         SnoopyPreferences.menuBarIconVisible = menuSwitch.state == .on
         SnoopyPreferences.wallpaperEnabled = wallpaperSwitch.state == .on
         SnoopyPreferences.wallpaperPowerSavingOnBattery = powerSavingSwitch.state == .on
+        SnoopyPreferences.liveContinuityEnabled = liveContinuitySwitch.state == .on
         SnoopyPreferences.unifiedDisplaysEnabled = unifiedDisplaysSwitch.state == .on
         SnoopyPreferences.soundEnabled = soundSwitch.state == .on
         SnoopyPreferences.wallpaperSoundEnabled = wallpaperSoundSwitch.state == .on
@@ -971,7 +974,8 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         unifiedDisplaysRow.isHidden = displayCount <= 1
         soundSwitch.isEnabled = soundAllowed
         wallpaperSoundSwitch.isEnabled = soundAllowed && wallpaperSwitch.state == .on
-        powerSavingSwitch.isEnabled = wallpaperSwitch.state == .on
+        liveContinuitySwitch.isEnabled = wallpaperSwitch.state == .on
+        powerSavingSwitch.isEnabled = wallpaperSwitch.state == .on && liveContinuitySwitch.state == .off
         volumeSlider.isEnabled = soundAllowed && (soundSwitch.state == .on || wallpaperSound)
         saverSoundNote.isHidden = soundAllowed; wallpaperSoundNote.isHidden = soundAllowed
         loginItemSwitch.isEnabled = !loginItemUpdating

@@ -270,15 +270,19 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             $0.matches(provider: SnoopyPreferences.weatherProvider, location: location,
                        configurationIdentifier: SnoopyPreferences.weatherConfigurationIdentifier) ? $0 : nil
         }
-        let place = location?.name ?? L("未获取位置")
-        let conditions = Array(Set(snapshot?.schedulingConditions(at: .now).map(Self.conditionTitle) ?? [])).sorted().joined(separator: L("、"))
-        let weatherText = conditions.isEmpty ? L("暂无天气") : conditions
-        let time = snapshot.map { DateFormatter.localizedString(from: $0.fetchedAt ?? $0.observedAt, dateStyle: .short, timeStyle: .short) } ?? L("未更新")
-        for title in [String(format: L("位置：%@"), place), String(format: L("天气：%@"), weatherText),
-                      String(format: L("最后更新：%@"), time)] {
-            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            menu.addItem(item)
+        // Place, weather and update time only while weather is on and a place
+        // is known (located with permission, or a city entered); otherwise
+        // the menu starts with its commands.
+        if SnoopyPreferences.weatherEnabled, let location {
+            let conditions = Array(Set(snapshot?.schedulingConditions(at: .now).map(Self.conditionTitle) ?? [])).sorted().joined(separator: L("、"))
+            let weatherText = conditions.isEmpty ? L("暂无天气") : conditions
+            let time = snapshot.map { DateFormatter.localizedString(from: $0.fetchedAt ?? $0.observedAt, dateStyle: .short, timeStyle: .short) } ?? L("未更新")
+            // One line, "District · Weather".
+            for title in ["\(location.shortName) · \(weatherText)", String(format: L("最后更新：%@"), time)] {
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                menu.addItem(item)
+            }
         }
         let weatherStatus = SnoopyPreferences.weatherStatusMessage
         if SnoopyPreferences.weatherEnabled, SnoopyWeatherStatus.reportsProblem(weatherStatus) {
@@ -286,7 +290,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.isEnabled = false
             menu.addItem(item)
         }
-        menu.addItem(.separator())
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
         let toggle = NSMenuItem(title: wallpaper.enabled ? L("停止 Snoopy 壁纸") : L("开始 Snoopy 壁纸"), action: #selector(toggleWallpaper(_:)), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)

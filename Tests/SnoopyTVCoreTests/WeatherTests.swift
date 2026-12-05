@@ -249,4 +249,44 @@ final class WeatherHTTPTests: XCTestCase {
         XCTAssertEqual(snapshot.schedulingConditions(at: start.addingTimeInterval(3599)), ["rainy"])
         XCTAssertEqual(snapshot.schedulingConditions(at: start.addingTimeInterval(3600)), [])
     }
+
+    func testPlaceNamesFollowTheInterfaceLanguage() throws {
+        // A place saved before names followed the interface has no language.
+        let legacy = try JSONDecoder().decode(SnoopyWeatherLocation.self, from: Data(
+            #"{"name":"上海市 · 浦东新区","latitude":31.23,"longitude":121.5,"source":"system"}"#.utf8))
+        XCTAssertNil(legacy.language)
+        XCTAssertFalse(legacy.nameMatchesInterfaceLanguage)
+        let renamed = legacy.renamed("Shanghai · Pudong", language: SnoopyLocalization.language)
+        XCTAssertTrue(renamed.nameMatchesInterfaceLanguage)
+        XCTAssertEqual(renamed.identifier, legacy.identifier, "renaming must keep the cached weather")
+        XCTAssertEqual(renamed.source, "system")
+        let decoded = try JSONDecoder().decode(SnoopyWeatherLocation.self, from: JSONEncoder().encode(renamed))
+        XCTAssertEqual(decoded, renamed)
+        // Open-Meteo's place search has one Chinese; macOS gets the language itself.
+        XCTAssertEqual(SnoopyLocalization.placeSearchLanguage,
+                       SnoopyLocalization.language.hasPrefix("zh") ? "zh" : SnoopyLocalization.language)
+        XCTAssertEqual(SnoopyLocalization.placeNameLocale.identifier, SnoopyLocalization.language)
+    }
+
+    func testShortNameKeepsTheMostSpecificPart() {
+        func place(_ name: String, _ source: String?) -> String {
+            SnoopyWeatherLocation(name: name, latitude: 31.2, longitude: 121.5, source: source).shortName
+        }
+        // Located: "City · District"; the district is shown, as macOS names them.
+        XCTAssertEqual(place("上海市 · 浦东新区", "system"), "浦东新区")
+        XCTAssertEqual(place("纽约 · 曼哈顿", "system"), "曼哈顿")
+        XCTAssertEqual(place("港区 · 六本木", "system"), "六本木")
+        XCTAssertEqual(place("London · City of Westminster", "system"), "City of Westminster")
+        XCTAssertEqual(place("首尔特别市", "system"), "首尔特别市")
+        XCTAssertEqual(place("31.23, 121.47", "system"), "31.23, 121.47")
+        // Looked up by name: "Place · Region · Country"; the place is shown.
+        XCTAssertEqual(place("Springfield · Illinois · United States", "manual"), "Springfield")
+        // A district too long for the menu gives way to its city.
+        XCTAssertEqual(place("Paris · Quartier de la Chaussée-d'Antin", "system"), "Paris")
+        // Likewise a place too long falls back to its region.
+        XCTAssertEqual(place("Llanfairpwllgwyngyllgogerychwyrndrobwll · Wales", "manual"), "Wales")
+        // Nothing fits: the most specific part is cut.
+        XCTAssertEqual(place("Llanfairpwllgwyngyllgogerychwyrndrobwll", "manual"), "Llanfairpwllgwyngyllgog…")
+        XCTAssertEqual(place("内蒙古自治区 · 鄂尔多斯市伊金霍洛旗阿勒腾席热镇", "system"), "内蒙古自治区")
+    }
 }

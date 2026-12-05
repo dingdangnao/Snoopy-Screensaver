@@ -40,6 +40,12 @@ public enum SnoopyLocalization {
         return (language, strings)
     }()
 
+    /// Place names follow the interface: the locale for the system's
+    /// reverse geocoding, and the code for Open-Meteo's place search, which
+    /// has one Chinese.
+    public static var placeNameLocale: Locale { Locale(identifier: language) }
+    public static var placeSearchLanguage: String { language.hasPrefix("zh") ? "zh" : language }
+
     public static func string(_ text: String) -> String {
         table?.strings.localizedString(forKey: text, value: text, table: nil) ?? text
     }

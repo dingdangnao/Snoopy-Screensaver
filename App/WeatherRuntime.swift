@@ -201,11 +201,12 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
             name: samePlace ? cached!.name : String(format: "%.2f, %.2f", latitude, longitude),
             latitude: latitude, longitude: longitude,
             timeZoneIdentifier: samePlace ? cached?.timeZoneIdentifier : TimeZone.current.identifier,
-            obtainedAt: .now, source: "system"
+            obtainedAt: .now, source: "system", language: samePlace ? cached?.language : nil
         )
         locatedFallback = fallback
         manager.stopUpdatingLocation()
-        if samePlace { finish(.success(fallback)); return }
+        // The same place keeps its name unless the interface language changed.
+        if samePlace, cached?.nameMatchesInterfaceLanguage == true { finish(.success(fallback)); return }
         guard !geocoder.isGeocoding else { return }
         // The original 20-second watchdog remains active during this optional
         // name lookup, so positioning and naming have one bounded lifetime.
@@ -214,7 +215,7 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
             guard !Task.isCancelled else { return }
             self?.finish(.success(fallback))
         }
-        geocoder.reverseGeocodeLocation(location, preferredLocale: Locale(identifier: "zh_CN")) { [weak self] placemarks, _ in
+        geocoder.reverseGeocodeLocation(location, preferredLocale: SnoopyLocalization.placeNameLocale) { [weak self] placemarks, _ in
             Task { @MainActor in
                 guard let self else { return }
                 guard let place = placemarks?.first else { self.finish(.success(fallback)); return }
@@ -225,7 +226,7 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
                     name: parts.isEmpty ? fallback.name : parts.joined(separator: " · "),
                     latitude: latitude, longitude: longitude,
                     timeZoneIdentifier: place.timeZone?.identifier ?? fallback.timeZoneIdentifier,
-                    obtainedAt: fallback.obtainedAt, source: "system"
+                    obtainedAt: fallback.obtainedAt, source: "system", language: SnoopyLocalization.language
                 )))
             }
         }
@@ -386,7 +387,9 @@ final class WeatherRuntime {
         if !force && !interactiveLocation {
             guard suspendedConfiguration != configuration else { return }
             guard Date() >= nextRetry else { scheduleNext(); return }
+            // A place named in another language is renamed at the next refresh.
             if let snapshot = SnoopyPreferences.weatherSnapshot(), snapshot.matches(provider: provider, location: SnoopyPreferences.weatherLocation()),
+               SnoopyPreferences.weatherLocation()?.nameMatchesInterfaceLanguage != false,
                snapshot.configurationIdentifier == configuration, let fetched = snapshot.fetchedAt,
                fetched.addingTimeInterval(Double(SnoopyPreferences.weatherRefreshHours) * 3600) > .now { scheduleNext(); return }
         }
@@ -433,6 +436,27 @@ final class WeatherRuntime {
                         location = try await SnoopyWeatherClient(session: locationSession).resolve(city: city)
                         guard configuration == SnoopyPreferences.weatherConfigurationIdentifier else { throw CancellationError() }
                         if let location { SnoopyPreferences.save(weatherLocation: location) }
+                    } else if let cached = location, !cached.nameMatchesInterfaceLanguage {
+                        // Only the interface language changed: look the place up
+                        // again by its own name. A different place of that name
+                        // keeps the old name, so the lookup is not repeated.
+                        let query = cached.name.components(separatedBy: " · ").first ?? cached.name
+                        let locationSession = self.makeSession()
+                        defer { locationSession.invalidateAndCancel() }
+                        let found = try? await SnoopyWeatherClient(session: locationSession).resolve(city: query)
+                        guard configuration == SnoopyPreferences.weatherConfigurationIdentifier else { throw CancellationError() }
+                        let nearby = found.map {
+                            CLLocation(latitude: $0.latitude, longitude: $0.longitude)
+                                .distance(from: CLLocation(latitude: cached.latitude, longitude: cached.longitude)) < 25_000
+                        } ?? false
+                        if let found, nearby {
+                            location = cached.renamed(found.name, language: SnoopyLocalization.language)
+                        } else if found != nil {
+                            location = cached.renamed(cached.name, language: SnoopyLocalization.language)
+                        }
+                        if let location, location.language == SnoopyLocalization.language {
+                            SnoopyPreferences.save(weatherLocation: location)
+                        }
                     }
                 }
                 try Task.checkCancellation()

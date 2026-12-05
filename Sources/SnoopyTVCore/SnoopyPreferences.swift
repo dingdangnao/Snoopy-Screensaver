@@ -77,17 +77,59 @@ public struct SnoopyWeatherLocation: Codable, Sendable, Equatable {
     public let timeZoneIdentifier: String?
     public let obtainedAt: Date?
     public let source: String?
+    /// The `SnoopyLocalization.language` the name was looked up in; nil for
+    /// places saved before names followed the interface language.
+    public let language: String?
     public func isRecentSystemLocation(at now: Date = .now) -> Bool {
         guard isValid, source == "system", let obtainedAt else { return false }
         let age = now.timeIntervalSince(obtainedAt)
         return age >= 0 && age < 5 * 60
     }
     public init(name: String, latitude: Double, longitude: Double, timeZoneIdentifier: String? = nil,
-                obtainedAt: Date? = nil, source: String? = nil) {
+                obtainedAt: Date? = nil, source: String? = nil, language: String? = nil) {
         self.name = name; self.latitude = latitude; self.longitude = longitude
         self.timeZoneIdentifier = timeZoneIdentifier; self.obtainedAt = obtainedAt; self.source = source
+        self.language = language
+    }
+    /// True when the name is in the language the interface shows now.
+    public var nameMatchesInterfaceLanguage: Bool { language == SnoopyLocalization.language }
+    /// The same place with another name, as looked up in `language`.
+    public func renamed(_ name: String, language: String?) -> SnoopyWeatherLocation {
+        SnoopyWeatherLocation(name: name, latitude: latitude, longitude: longitude, timeZoneIdentifier: timeZoneIdentifier,
+                              obtainedAt: obtainedAt, source: source, language: language)
     }
     public var identifier: String { String(format: "%.2f,%.2f", latitude, longitude) }
+    /// The most specific part of `name` that fits one menu line. A located
+    /// place is "City · District" (most specific last); a city looked up by
+    /// name is "Place · Region · Country" (most specific first). A district
+    /// too long to fit ("City of Westminster" is fine, a longer one is not)
+    /// gives way to its city; a name still too long is cut.
+    public var shortName: String {
+        let parts = name.components(separatedBy: " · ")
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let ordered = source == "manual" ? parts : parts.reversed()
+        guard let first = ordered.first else { return name }
+        if let fitting = ordered.first(where: { Self.displayWidth($0) <= Self.shortNameWidth }) { return fitting }
+        var result = "", width = 0
+        for character in first {
+            let next = Self.displayWidth(String(character))
+            guard width + next <= Self.shortNameWidth - 1 else { break }
+            result.append(character)
+            width += next
+        }
+        return result.trimmingCharacters(in: .whitespaces) + "…"
+    }
+    /// About 12 Chinese characters or 24 Latin letters.
+    static let shortNameWidth = 24
+    /// East Asian characters take about two Latin letters of width.
+    static func displayWidth(_ text: String) -> Int {
+        text.unicodeScalars.reduce(0) { total, scalar in
+            let wide = (0x1100...0x115F).contains(scalar.value) || (0x2E80...0xA4CF).contains(scalar.value)
+                || (0xAC00...0xD7A3).contains(scalar.value) || (0xF900...0xFAFF).contains(scalar.value)
+                || (0xFF00...0xFF60).contains(scalar.value)
+            return total + (wide ? 2 : 1)
+        }
+    }
     public var isValid: Bool {
         latitude.isFinite && longitude.isFinite && (-90...90).contains(latitude) && (-180...180).contains(longitude)
     }

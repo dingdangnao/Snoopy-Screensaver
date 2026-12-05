@@ -97,10 +97,7 @@
 
 /* ---- Menu bar menu ---- */
 
-"位置：%@" = "位置：%@";
 /* Shown after "Location:" when no location is known */
-"未获取位置" = "尚未取得";
-"天气：%@" = "天氣：%@";
 /* Shown after "Weather:" when no weather is known */
 "暂无天气" = "暫無資料";
 /* Separator between weather conditions */

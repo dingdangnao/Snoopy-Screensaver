@@ -4,6 +4,16 @@ import AppKit
 // Stand-ins isolate menu presentation from credentials, network, wallpaper,
 // login-item registration and the user's installed companion.
 @MainActor
+final class UpdateController {
+    var canPresentAutomatically: (() -> Bool)?
+    var onIdle: (() -> Void)?
+    var isActive = false
+    func start() {}
+    func stop() {}
+    func checkForUpdates() {}
+}
+
+@MainActor
 final class WeatherRuntime {
     var onUpdate: (() -> Void)?
     var isRefreshing = false
@@ -24,6 +34,7 @@ final class WallpaperController {
     var hasRunningPlayback = false
     var nextSceneRequests = 0
     func advanceToNextScene() { nextSceneRequests += 1 }
+    func preferencesChanged() {}
     func setEnabled(_ value: Bool) { enabled = value; onChange?() }
     func setScreenSaverActive(_ value: Bool) {}
     func makeConfigurationView() throws -> ScreenSaverView {
@@ -136,6 +147,7 @@ extension CompanionDelegate {
                     "old cache hid the current weather failure")
         try require(menu.items.contains { $0.title.hasPrefix("最后更新：") && $0.title != "最后更新：未更新" },
                     "weather failure hid the last successful update")
+        try require(menu.items.first?.title.hasPrefix("Fixture · ") == true, "place and weather are not one line")
         SnoopyPreferences.weatherStatus = "已更新 · 10:00"
         populateMenu(menu)
         try require(!menu.items.contains { $0.title.hasPrefix("更新状态：") }, "success added a redundant menu status")
@@ -146,6 +158,9 @@ extension CompanionDelegate {
         SnoopyPreferences.weatherStatus = "Open-Meteo · 天气服务暂不可用"
         populateMenu(menu)
         try require(!menu.items.contains { $0.title.hasPrefix("更新状态：") }, "disabled weather showed a stale failure")
+        try require(!menu.items.contains { $0.title.hasPrefix("最后更新：") || $0.title.hasPrefix("Fixture · ") },
+                    "disabled weather still showed place, weather or update time")
+        try require(menu.items.first?.isSeparatorItem == false, "menu without weather starts with a separator")
         return ["menuOnlyKeepsWeatherActive": true, "pausedWallpaperKeepsWeatherActive": true,
                 "unusedCompanionStillExits": true, "weatherFailureVisibleWithOldCache": true,
                 "weatherSuccessAndDisabledStatesStayConcise": true]

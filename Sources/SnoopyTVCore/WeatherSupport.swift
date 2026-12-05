@@ -155,7 +155,7 @@ public enum SnoopyWeatherConditionMapper {
 public struct SnoopyWeatherClient: Sendable {
     private let session: URLSession
     public init(session: URLSession = .shared) { self.session = session }
-    public func resolve(city rawCity: String, language: String = "zh") async throws -> SnoopyWeatherLocation {
+    public func resolve(city rawCity: String, language: String = SnoopyLocalization.placeSearchLanguage) async throws -> SnoopyWeatherLocation {
         let city = rawCity.trimmingCharacters(in: .whitespacesAndNewlines)
         guard city.count >= 2 else { throw SnoopyWeatherError.invalidCity }
         let data = try await request(url("https://geocoding-api.open-meteo.com/v1/search", ["name": city, "count": "1", "language": language, "format": "json"]))
@@ -166,7 +166,8 @@ public struct SnoopyWeatherClient: Sendable {
         let name = [place["name"], place["admin1"], place["country"]].compactMap { $0 as? String }
             .filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: " · ")
         return SnoopyWeatherLocation(name: name.isEmpty ? city : name, latitude: lat, longitude: lon,
-                                     timeZoneIdentifier: place["timezone"] as? String, obtainedAt: .now, source: "manual")
+                                     timeZoneIdentifier: place["timezone"] as? String, obtainedAt: .now, source: "manual",
+                                     language: SnoopyLocalization.language)
     }
     public func fetch(location: SnoopyWeatherLocation, provider: SnoopyWeatherProvider = .openMeteo,
                       apiKey: String = "", host: String = "", refreshHours: Int = 1, configurationIdentifier: String? = nil) async throws -> SnoopyWeatherSnapshot {

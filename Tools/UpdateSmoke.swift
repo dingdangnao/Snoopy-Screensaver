@@ -3,7 +3,8 @@ import Foundation
 /// Checks the published release feed the way the companion does, downloads
 /// the installer it would offer and verifies it, without opening Installer.
 ///   UpdateSmoke [current version] [download folder]
-/// `SNOOPY_UPDATE_FEED_URL` replaces the GitHub feed.
+/// `SNOOPY_UPDATE_FEED_URL` replaces the GitHub feed. The installer must come
+/// from the team that signed this program, or from `SNOOPY_UPDATE_TEAM`.
 @main
 enum UpdateSmoke {
     static func main() async {
@@ -39,7 +40,8 @@ enum UpdateSmoke {
             let package = folder.appendingPathComponent(asset.name)
             try FileManager.default.moveItem(at: location, to: package)
             print("downloaded: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
-            try SnoopyUpdate.verifyInstaller(at: package, asset: asset)
+            let team = ProcessInfo.processInfo.environment["SNOOPY_UPDATE_TEAM"] ?? SnoopyUpdate.publisherTeamIdentifier
+            try SnoopyUpdate.verifyInstaller(at: package, asset: asset, teamIdentifier: team)
             print("result: verified, would open \(asset.name) in Installer")
         } catch {
             print("failed: \(error)")

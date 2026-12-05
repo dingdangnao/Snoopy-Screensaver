@@ -90,17 +90,6 @@ Builds are ad-hoc signed by default. `release.sh` requires `SNOOPY_CODE_SIGN_IDE
 
 `package_release.sh [saver] [zip] --include-assets /path/to/AssetPack` creates a complete ZIP; PKG installers are always program-only.
 
-### Publishing an update
-
-Snoopy checks the [latest GitHub release](https://github.com/dingdangnao/Snoopy-Screensaver/releases/latest) once a day while it runs, and from **Check for Updates…** in its menu. It offers a release whose tag is a newer version, downloads its installer, checks it and opens it in Installer. For each release:
-
-1. Raise the version in `App/Info.plist` and `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` in the Xcode project. Versions are numbers separated by dots (`2.0.004`) and are compared number by number.
-2. Build the installer with `release.sh`. The updater opens only a package signed with the Developer ID Installer certificate of team `HUR49FVWF4` and notarized.
-3. Create a release whose tag is the version itself (`2.0.004`, no `v`), and upload the installer as `Snoopy-<version>.pkg`. Don't mark it as a pre-release or leave it as a draft: those are not offered. GitHub records the asset's SHA-256, which the updater compares with the download; an asset without it is offered only as a link to the release page.
-4. Release notes: a Chinese section, then `---`, then a section whose heading contains "(English)". Chinese readers see the first, everyone else the English one. Headings starting with "Download" / "下载" are left out of the update window.
-
-`Tools/UpdateSmoke.swift` runs the same check and verification without opening Installer: `UpdateSmoke 2.0.003` (compiled with `Sources/SnoopyTVCore/*.swift`, like the other tools).
-
 ## Copyright and Disclaimer
 
 Snoopy, Peanuts, Apple TV, and all related names, characters, trademarks, and media assets belong to their respective rights holders.

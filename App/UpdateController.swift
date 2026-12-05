@@ -155,7 +155,7 @@ final class UpdateController: NSObject {
     /// An automatic prompt appears without taking keyboard focus from the
     /// app in use, so that typing there cannot press one of its buttons.
     private func presentUpdate(_ release: SnoopyRelease, userInitiated: Bool) {
-        let installer = release.verifiableInstaller
+        let installer = SnoopyUpdate.publisherTeamIdentifier == nil ? nil : release.verifiableInstaller
         let alert = NSAlert()
         alert.messageText = String(format: L("Snoopy %@ 已推出"), release.version?.description ?? release.tagName)
         alert.informativeText = installer == nil

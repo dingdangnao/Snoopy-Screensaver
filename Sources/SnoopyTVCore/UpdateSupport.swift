@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 /// A release version as written in the tags of the GitHub releases:
 /// `2.0.003`, `2.0-beta1`, `v1.0.3`. Numbers compare by value, missing
@@ -124,8 +125,10 @@ public enum SnoopyUpdate {
     /// The newest release that is neither a draft nor marked as a prerelease.
     public static let latestReleaseURL = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     public static let releasesPageURL = URL(string: "https://github.com/\(repository)/releases")!
-    /// The Developer ID team that signs the published installers.
-    public static let publisherTeamIdentifier = "HUR49FVWF4"
+    /// The team that signed the running program. A published installer must
+    /// come from the same team; an ad-hoc build has none and only links to the
+    /// release page.
+    public static let publisherTeamIdentifier: String? = signingTeamIdentifier()
     public static let automaticCheckInterval: TimeInterval = 24 * 60 * 60
     public static let maximumInstallerSize = 512 * 1024 * 1024
 
@@ -211,7 +214,8 @@ public enum SnoopyUpdate {
     /// The published digest, then a Developer ID Installer signature of the
     /// publisher's team with a notarization ticket. Blocks while it reads the file.
     public static func verifyInstaller(at package: URL, asset: SnoopyRelease.Asset,
-                                       teamIdentifier: String = publisherTeamIdentifier) throws {
+                                       teamIdentifier: String? = publisherTeamIdentifier) throws {
+        guard let teamIdentifier else { throw VerificationError.signature }
         guard (try? verifyDigest(of: package, matches: asset)) == true else { throw VerificationError.digest }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/pkgutil")
@@ -234,6 +238,19 @@ public enum SnoopyUpdate {
     public struct InstallerSignature: Equatable, Sendable {
         public let teamIdentifier: String
         public let notarized: Bool
+    }
+
+    /// The team identifier in the code signature of the running program.
+    public static func signingTeamIdentifier() -> String? {
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var information: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
+              let team = (information as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String,
+              !team.isEmpty else { return nil }
+        return team
     }
 
     public static func installerSignature(pkgutilOutput output: String) -> InstallerSignature? {

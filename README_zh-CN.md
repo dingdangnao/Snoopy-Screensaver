@@ -90,17 +90,6 @@ swift test
 
 `package_release.sh [saver] [zip] --include-assets /path/to/AssetPack` 可生成完整 ZIP；PKG 始终只包含程序。
 
-### 发布更新
-
-Snoopy 运行时每天检查一次 [GitHub 最新发布](https://github.com/dingdangnao/Snoopy-Screensaver/releases/latest)，也可以在菜单中选择 **检查更新…**。发现 tag 版本更新的发布时，会下载其中的安装包，校验后用“安装器”打开。每次发布：
-
-1. 提高 `App/Info.plist` 中的版本号，以及 Xcode 工程中的 `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`。版本号是用点分隔的数字（`2.0.004`），逐段按数值比较。
-2. 用 `release.sh` 生成安装包。更新器只打开由团队 `HUR49FVWF4` 的 Developer ID Installer 证书签名并经过公证的安装包。
-3. 新建发布，tag 就是版本号本身（`2.0.004`，不加 `v`），上传安装包并命名为 `Snoopy-<版本号>.pkg`。不要标记为预发布，也不要停留在草稿：这两种不会推送。GitHub 会记录资产的 SHA-256，更新器用它校验下载的文件；没有它的资产只提供发布页面的链接。
-4. 更新说明：先写中文部分，接着一行 `---`，再写标题中带“(English)”的英文部分。中文用户看到前者，其他语言看到英文部分。以“下载”/“Download”开头的小节不会显示在更新窗口里。
-
-`Tools/UpdateSmoke.swift` 执行同样的检查和校验，但不打开安装器：`UpdateSmoke 2.0.003`（和其他工具一样与 `Sources/SnoopyTVCore/*.swift` 一起编译）。
-
 ## 版权与免责声明
 
 Snoopy、Peanuts、Apple TV 及相关名称、角色、商标和媒体资源归各自权利人所有。

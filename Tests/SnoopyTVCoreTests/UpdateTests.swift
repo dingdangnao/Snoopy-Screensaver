@@ -135,7 +135,7 @@ final class UpdateTests: XCTestCase {
        Notarization: trusted by the Apple notary service
        Signed with a trusted timestamp on: 2026-12-04 05:59:25 +0000
        Certificate Chain:
-        1. Developer ID Installer: AOGO Co., Ltd. (HUR49FVWF4)
+        1. Developer ID Installer: Example Publisher (ABCDE12345)
            Expires: 2028-01-03 05:24:02 +0000
            ------------------------------------------------------------------------
         2. Developer ID Certification Authority
@@ -148,7 +148,7 @@ final class UpdateTests: XCTestCase {
 
     func testInstallerSignatureIsReadFromPkgutil() {
         XCTAssertEqual(SnoopyUpdate.installerSignature(pkgutilOutput: Self.pkgutilOutput),
-                       SnoopyUpdate.InstallerSignature(teamIdentifier: SnoopyUpdate.publisherTeamIdentifier, notarized: true))
+                       SnoopyUpdate.InstallerSignature(teamIdentifier: "ABCDE12345", notarized: true))
         let unnotarized = Self.pkgutilOutput.replacingOccurrences(of: "   Notarization: trusted by the Apple notary service\n", with: "")
         XCTAssertEqual(SnoopyUpdate.installerSignature(pkgutilOutput: unnotarized)?.notarized, false)
         let untrusted = Self.pkgutilOutput.replacingOccurrences(of: "issued by Apple for distribution", with: "not trusted by the system")

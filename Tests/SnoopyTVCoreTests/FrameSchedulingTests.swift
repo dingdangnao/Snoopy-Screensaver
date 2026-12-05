@@ -78,3 +78,37 @@ final class FrameSchedulingTests: XCTestCase {
         XCTAssertEqual(cache.statistics.pending, 0)
     }
 }
+
+final class PlaybackClockTests: XCTestCase {
+    func testPauseFreezesClockAndRemainingCallbackDelay() {
+        let clock = PlaybackClock()
+        var fired = 0
+        clock.asyncAfter(deadline: .now() + 0.1) { fired += 1 }
+        clock.setPaused(true)
+        let frozen = clock.now
+        RunLoop.main.run(until: Date().addingTimeInterval(0.16))
+        XCTAssertEqual(clock.now, frozen, accuracy: 0.005)
+        XCTAssertEqual(fired, 0)
+        clock.setPaused(false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.16))
+        XCTAssertEqual(fired, 1)
+        clock.cancelAll()
+    }
+    func testCancelledCallbackAndPausedTimerDoNotLeakAcrossResume() {
+        let clock = PlaybackClock()
+        var callbacks = 0, ticks = 0
+        clock.setPaused(true)
+        let work = DispatchWorkItem { callbacks += 1 }
+        clock.asyncAfter(deadline: .now() + 0.01, execute: work)
+        work.cancel()
+        let timer = clock.timer(timeInterval: 0.03, repeats: false) { _ in ticks += 1 }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertEqual(ticks, 0)
+        clock.setPaused(false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(callbacks, 0)
+        XCTAssertEqual(ticks, 1)
+        clock.cancelAll()
+    }
+}

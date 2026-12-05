@@ -190,6 +190,11 @@ public enum SnoopyPreferences {
             || storedBool("SnoopyWallpaperPowerSavingOnBattery") }
         set { defaults.set(newValue, forKey: "SnoopyWallpaperPowerSavingOnBattery") }
     }
+    /// Experimental: saver mirrors the continuously running desktop renderer.
+    public static var liveContinuityEnabled: Bool {
+        get { storedBool("SnoopyLiveContinuityEnabled") }
+        set { defaults.set(newValue, forKey: "SnoopyLiveContinuityEnabled") }
+    }
     /// Linear gain, 0...1, applied on top of the system output volume.
     public static var soundVolume: Double {
         get {

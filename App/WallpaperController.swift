@@ -29,6 +29,9 @@ final class WallpaperController {
     private var screenSaverActive = false
     private var liveMirrorRequests: [UInt32: Date] = [:]
     private var liveMirrorTimer: Timer?
+    private var activityTimer: Timer?
+    private enum Activity { case working, desktop, screenSaver, sleeping }
+    private var lastActivity: Activity?
     /// Why the desktop keeps playing while the saver or lock screen covers it.
     /// Restarting only once the desktop was uncovered showed a black frame,
     /// a frozen frame, then motion: a saver exit can uncover it in 0.3 s.
@@ -61,6 +64,14 @@ final class WallpaperController {
             MainActor.assumeIsolated { self?.powerSourceChanged() }
         })
         let workspace = NSWorkspace.shared.notificationCenter
+        workspaceObservers.append(workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleVisibilityUpdate() }
+        })
+        let activityTimer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updatePlayback() }
+        }
+        self.activityTimer = activityTimer
+        RunLoop.main.add(activityTimer, forMode: .common)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
             workspaceObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.sleeping = true; self?.updatePlayback() }
@@ -154,6 +165,7 @@ final class WallpaperController {
     /// The settings window changed something the displays may depend on.
     func preferencesChanged() {
         guard enabled else { return }
+        lastActivity = nil
         updatePlayback()
     }
 
@@ -252,6 +264,8 @@ final class WallpaperController {
     }
 
     func stop() {
+        activityTimer?.invalidate()
+        activityTimer = nil
         enabled = false
         reconcileWork?.cancel()
         reconcileWork = nil
@@ -353,11 +367,17 @@ final class WallpaperController {
         let mirroring = SnoopyPreferences.liveContinuityEnabled && !liveMirrorRequests.isEmpty
         let continuous = SnoopyPreferences.liveContinuityEnabled
         let allowed = !sleeping && (sessionActive || continuous) && (!screenSaverActive || covered || mirroring)
+        let quiet = SnoopyPreferences.quietDesktopEnabled
+        let activity: Activity = sleeping ? .sleeping
+            : (screenSaverActive || coveredPlayback == .saverRunning || !sessionActive) ? .screenSaver
+            : desktopIsExposed() ? .desktop : .working
+        let activityChanged = activity != lastActivity
+        lastActivity = activity
         for (id, surface) in surfaces {
             // A display on another desktop (Space) or under a full-screen app
             // keeps playing. Stopping it showed black on every switch back,
             // and a returning Unified Displays member restarts every display.
-            let shouldPlay = allowed
+            let shouldPlay = quiet || allowed
             // Only the saver is heard while it, or the lock screen, is up.
             setSoundSuppressed(covered, on: surface.saver)
             setPowerSaving(powerSaving && !SnoopyPreferences.liveContinuityEnabled, on: surface.saver)
@@ -377,6 +397,7 @@ final class WallpaperController {
                     setPowerSaving(powerSaving && !SnoopyPreferences.liveContinuityEnabled, on: surface.saver)
                     surface.saver?.startAnimation()
                     surface.playing = true
+                    applyActivity(activity, to: saverFor(surface), changed: true)
                     errorTitle = nil
                 } catch { errorTitle = L("壁纸加载失败") }
             } else if !shouldPlay && surface.playing {
@@ -384,8 +405,64 @@ final class WallpaperController {
                 surface.saver?.stopAnimation()
                 surface.playing = false
             }
+            if surface.playing {
+                if quiet { applyActivity(activity, to: saverFor(surface), changed: activityChanged) }
+                else { setBoolean(false, "hostPauseAtRest", on: surface.saver); setBoolean(false, "hostPaused", on: surface.saver) }
+                if let saver = surface.saver, saver.responds(to: NSSelectorFromString("refreshWallpaperAppearance")) {
+                    saver.perform(NSSelectorFromString("refreshWallpaperAppearance"))
+                }
+            }
         }
         onChange?()
+    }
+
+    private func saverFor(_ surface: Surface) -> ScreenSaverView? { surface.saver }
+    private func setBoolean(_ value: Bool, _ key: String, on saver: ScreenSaverView?) {
+        let selector = "set" + key.prefix(1).uppercased() + key.dropFirst() + ":"
+        guard let saver, saver.responds(to: NSSelectorFromString(selector)) else { return }
+        if (saver.value(forKey: key) as? Bool) != value { saver.setValue(value, forKey: key) }
+    }
+    private func applyActivity(_ activity: Activity, to saver: ScreenSaverView?, changed: Bool) {
+        guard SnoopyPreferences.quietDesktopEnabled else { return }
+        switch activity {
+        case .working, .sleeping:
+            setBoolean(false, "hostPauseAtRest", on: saver)
+            setBoolean(true, "hostPaused", on: saver)
+        case .screenSaver:
+            setBoolean(false, "hostPauseAtRest", on: saver)
+            setBoolean(false, "hostPaused", on: saver)
+        case .desktop:
+            if changed {
+                setBoolean(true, "hostPauseAtRest", on: saver)
+                setBoolean(false, "hostPaused", on: saver)
+            }
+        }
+    }
+    /// Uses window geometry only: no window titles, screenshots or Accessibility permission.
+    private func desktopIsExposed() -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder"
+        }
+        let normal = windows.filter { info in
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  (info[kCGWindowOwnerPID as String] as? Int32) != ProcessInfo.processInfo.processIdentifier,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
+                  (info[kCGWindowIsOnscreen as String] as? Bool ?? true),
+                  let value = info[kCGWindowBounds as String] as? [String: Any],
+                  let bounds = CGRect(dictionaryRepresentation: value as CFDictionary),
+                  bounds.width > 100, bounds.height > 100 else { return false }
+            // Computer-use cursor feedback is a layer-zero helper window,
+            // not a working application window. It persists after minimizing
+            // every app and must not prevent the desktop from resuming.
+            if let pid = info[kCGWindowOwnerPID as String] as? Int32,
+               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.openai.sky.CUAService" {
+                return false
+            }
+            return NSScreen.screens.contains { bounds.intersects(CGDisplayBounds(($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0)) }
+        }
+        // Window minimization does not activate Finder. Decide from visible
+        // application windows, independently of which app owns the menu bar.
+        return normal.isEmpty
     }
 
     /// An older installed saver may not have the property; KVC would throw.

@@ -289,6 +289,9 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     private let wallpaperSwitch = NSSwitch()
     private let powerSavingSwitch = NSSwitch()
     private let liveContinuitySwitch = NSSwitch()
+    private let quietDesktopSwitch = NSSwitch()
+    private let nightAppearancePopup = NSPopUpButton()
+    private let nightModeValues = ["automatic", "dark", "system", "off"]
     private let unifiedDisplaysSwitch = NSSwitch()
     /// Shown after the sound titles while several displays play different scenes.
     private let saverSoundNote = NSTextField(labelWithString: L("（统一显示器关闭时不可用）"))
@@ -519,13 +522,13 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         panel.isExcludedFromWindowsMenu = false
         panel.sharingType = .readOnly
         panel.contentView = SnoopyConfigurationBackgroundView(frame: panel.contentView?.bounds ?? .zero)
-        for toggle in [weatherSwitch, autoLocationSwitch, menuSwitch, wallpaperSwitch, powerSavingSwitch, liveContinuitySwitch,
+        for toggle in [weatherSwitch, autoLocationSwitch, menuSwitch, wallpaperSwitch, powerSavingSwitch, liveContinuitySwitch, quietDesktopSwitch,
                        unifiedDisplaysSwitch, loginItemSwitch, soundSwitch, wallpaperSoundSwitch] {
             toggle.controlSize = .small
             toggle.target = self
         }
         // Every choice applies as it is made.
-        for toggle in [menuSwitch, wallpaperSwitch, powerSavingSwitch, liveContinuitySwitch, unifiedDisplaysSwitch,
+        for toggle in [menuSwitch, wallpaperSwitch, powerSavingSwitch, liveContinuitySwitch, quietDesktopSwitch, unifiedDisplaysSwitch,
                        soundSwitch, wallpaperSoundSwitch] {
             toggle.action = #selector(applyDisplaySettings(_:))
         }
@@ -536,6 +539,11 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         soundSwitch.identifier = NSUserInterfaceItemIdentifier("settings.sound.screenSaver")
         wallpaperSoundSwitch.identifier = NSUserInterfaceItemIdentifier("settings.sound.wallpaper")
         powerSavingSwitch.identifier = NSUserInterfaceItemIdentifier("settings.wallpaper.powerSaving")
+        quietDesktopSwitch.identifier = NSUserInterfaceItemIdentifier("settings.wallpaper.quiet")
+        nightAppearancePopup.addItems(withTitles: [L("自动（18:00–06:00）"), L("始终暗色"), L("跟随系统外观"), L("关闭")])
+        nightAppearancePopup.target = self
+        nightAppearancePopup.action = #selector(applyDisplaySettings(_:))
+        nightAppearancePopup.identifier = NSUserInterfaceItemIdentifier("settings.wallpaper.night")
         volumeSlider.identifier = NSUserInterfaceItemIdentifier("settings.sound.volume")
         volumeSlider.isContinuous = true
         volumeSlider.controlSize = .small
@@ -607,6 +615,8 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         displaySection = section(L("显示与声音"), identifier: "settings.display", rows: [
             row(L("动态桌面"), [wallpaperSwitch]),
             row(L("桌面与屏保连续播放（实验）"), [liveContinuitySwitch]),
+            row(L("工作时暂停，回桌面播放一段"), [quietDesktopSwitch]),
+            row(L("夜间外观"), [nightAppearancePopup]),
             row(L("使用电池时开启省电模式"), [powerSavingSwitch]),
             unifiedDisplaysRow,
             row(L("屏保声音"), detail: saverSoundNote, [soundSwitch]),
@@ -753,6 +763,8 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         wallpaperSwitch.state = SnoopyPreferences.wallpaperEnabled ? .on : .off
         powerSavingSwitch.state = SnoopyPreferences.wallpaperPowerSavingOnBattery ? .on : .off
         liveContinuitySwitch.state = SnoopyPreferences.liveContinuityEnabled ? .on : .off
+        quietDesktopSwitch.state = SnoopyPreferences.quietDesktopEnabled ? .on : .off
+        nightAppearancePopup.selectItem(at: nightModeValues.firstIndex(of: SnoopyPreferences.nightAppearance) ?? 3)
         unifiedDisplaysSwitch.state = SnoopyPreferences.unifiedDisplaysEnabled ? .on : .off
         soundSwitch.state = SnoopyPreferences.soundEnabled ? .on : .off
         wallpaperSoundSwitch.state = SnoopyPreferences.wallpaperSoundEnabled ? .on : .off
@@ -901,6 +913,8 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         SnoopyPreferences.wallpaperEnabled = wallpaperSwitch.state == .on
         SnoopyPreferences.wallpaperPowerSavingOnBattery = powerSavingSwitch.state == .on
         SnoopyPreferences.liveContinuityEnabled = liveContinuitySwitch.state == .on
+        SnoopyPreferences.quietDesktopEnabled = quietDesktopSwitch.state == .on
+        SnoopyPreferences.nightAppearance = nightModeValues[max(0, nightAppearancePopup.indexOfSelectedItem)]
         SnoopyPreferences.unifiedDisplaysEnabled = unifiedDisplaysSwitch.state == .on
         SnoopyPreferences.soundEnabled = soundSwitch.state == .on
         SnoopyPreferences.wallpaperSoundEnabled = wallpaperSoundSwitch.state == .on
@@ -975,6 +989,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         soundSwitch.isEnabled = soundAllowed
         wallpaperSoundSwitch.isEnabled = soundAllowed && wallpaperSwitch.state == .on
         liveContinuitySwitch.isEnabled = wallpaperSwitch.state == .on
+        quietDesktopSwitch.isEnabled = wallpaperSwitch.state == .on
         powerSavingSwitch.isEnabled = wallpaperSwitch.state == .on && liveContinuitySwitch.state == .off
         volumeSlider.isEnabled = soundAllowed && (soundSwitch.state == .on || wallpaperSound)
         saverSoundNote.isHidden = soundAllowed; wallpaperSoundNote.isHidden = soundAllowed

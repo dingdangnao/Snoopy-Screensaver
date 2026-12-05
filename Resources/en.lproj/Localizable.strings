@@ -278,3 +278,15 @@
 "正在验证安装包…" = "Verifying the installer…";
 /* Button: stops the download */
 "取消" = "Cancel";
+
+"桌面与屏保连续播放（实验）" = "Continuous desktop and screen saver (Experimental)";
+
+"工作时暂停，回桌面播放一段" = "Pause while working; play on desktop";
+
+"夜间外观" = "Night appearance";
+
+"自动（18:00–06:00）" = "Automatic (18:00–06:00)";
+
+"始终暗色" = "Always dark";
+
+"跟随系统外观" = "Follow system appearance";

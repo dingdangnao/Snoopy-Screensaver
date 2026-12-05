@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import IOKit.ps
 import ScreenSaver
 
 private final class DesktopWindow: NSWindow {
@@ -33,6 +34,14 @@ final class WallpaperController {
     private var coveredPlayback: CoveredPlayback?
     private var saverHasCoveredDesktop = false
     private var coveredTimeout: DispatchWorkItem?
+    /// On battery or in Low Power Mode, with the setting on, every display
+    /// shows still scenes instead of animation.
+    private var onBattery = false
+    private var lowPowerMode = false
+    private var powerSourceLoop: CFRunLoopSource?
+    private var powerSaving: Bool {
+        SnoopyPreferences.wallpaperPowerSavingOnBattery && (onBattery || lowPowerMode)
+    }
     private var timeline: [String] = []
     private(set) var enabled = false
     private(set) var errorTitle: String?
@@ -46,6 +55,9 @@ final class WallpaperController {
         observers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleVisibilityUpdate() }
         })
+        observers.append(center.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.powerSourceChanged() }
+        })
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
             workspaceObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -57,6 +69,8 @@ final class WallpaperController {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.sleeping = false
+                    // A charger unplugged during sleep sends no power notification.
+                    self.refreshPowerState()
                     // Waking usually shows the lock screen; be ready under it.
                     self.beginUncovering("wake")
                     self.reconcileDisplays()
@@ -91,6 +105,37 @@ final class WallpaperController {
                 self.updatePlayback()
             }
         })
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        if let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let controller = Unmanaged<WallpaperController>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { controller.powerSourceChanged() }
+        }, context)?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            powerSourceLoop = source
+        }
+        refreshPowerState()
+    }
+
+    private func refreshPowerState() {
+        let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
+        let source = info.flatMap { IOPSGetProvidingPowerSourceType($0)?.takeUnretainedValue() as String? }
+        onBattery = source == kIOPSBatteryPowerValue
+        lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    private func powerSourceChanged() {
+        let before = powerSaving
+        refreshPowerState()
+        guard powerSaving != before else { return }
+        note(powerSaving ? "power saving on" : "power saving off")
+        updatePlayback()
+    }
+
+    /// The settings window changed something the displays may depend on.
+    func preferencesChanged() {
+        guard enabled else { return }
+        updatePlayback()
     }
 
     func setEnabled(_ value: Bool) {
@@ -165,6 +210,9 @@ final class WallpaperController {
             "sessionActive": sessionActive,
             "screenSaverActive": screenSaverActive,
             "coveredPlayback": coveredPlayback.map { "\($0)" } ?? "",
+            "onBattery": onBattery,
+            "lowPowerMode": lowPowerMode,
+            "powerSaving": powerSaving,
             "timeline": timeline,
             "windows": surfaces.map { id, surface -> [String: Any] in
                 var row: [String: Any] = [
@@ -196,6 +244,8 @@ final class WallpaperController {
         workspaceObservers.removeAll()
         distributedObservers.forEach(DistributedNotificationCenter.default().removeObserver)
         distributedObservers.removeAll()
+        if let powerSourceLoop { CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSourceLoop, .commonModes) }
+        powerSourceLoop = nil
     }
 
     private func loadSaverType() throws -> ScreenSaverView.Type {
@@ -283,10 +333,14 @@ final class WallpaperController {
         let covered = coveredPlayback != nil
         let allowed = !sleeping && sessionActive && (!screenSaverActive || covered)
         for (id, surface) in surfaces {
-            let visible = allowed && (covered || surface.window.occlusionState.contains(.visible))
+            // A display on another desktop (Space) or under a full-screen app
+            // keeps playing. Stopping it showed black on every switch back,
+            // and a returning Unified Displays member restarts every display.
+            let shouldPlay = allowed
             // Only the saver is heard while it, or the lock screen, is up.
             setSoundSuppressed(covered, on: surface.saver)
-            if visible && !surface.playing {
+            setPowerSaving(powerSaving, on: surface.saver)
+            if shouldPlay && !surface.playing {
                 note("start display \(id)\(covered ? " (covered)" : "")")
                 do {
                     if surface.saver == nil {
@@ -299,11 +353,12 @@ final class WallpaperController {
                         surface.saver = saver
                     }
                     setSoundSuppressed(covered, on: surface.saver)
+                    setPowerSaving(powerSaving, on: surface.saver)
                     surface.saver?.startAnimation()
                     surface.playing = true
                     errorTitle = nil
                 } catch { errorTitle = L("壁纸加载失败") }
-            } else if !visible && surface.playing {
+            } else if !shouldPlay && surface.playing {
                 note("stop display \(id)")
                 surface.saver?.stopAnimation()
                 surface.playing = false
@@ -316,6 +371,11 @@ final class WallpaperController {
     private func setSoundSuppressed(_ value: Bool, on saver: ScreenSaverView?) {
         guard let saver, saver.responds(to: NSSelectorFromString("setHostSuppressesSound:")) else { return }
         saver.setValue(value, forKey: "hostSuppressesSound")
+    }
+
+    private func setPowerSaving(_ value: Bool, on saver: ScreenSaverView?) {
+        guard let saver, saver.responds(to: NSSelectorFromString("setHostPowerSaving:")) else { return }
+        if (saver.value(forKey: "hostPowerSaving") as? Bool) != value { saver.setValue(value, forKey: "hostPowerSaving") }
     }
 
     private func destroy(_ surface: Surface) {

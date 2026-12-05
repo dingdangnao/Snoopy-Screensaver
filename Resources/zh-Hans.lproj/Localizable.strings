@@ -37,6 +37,7 @@
 "屏保声音" = "屏保声音";
 /* Checkbox. Shares one row with the previous checkbox and the volume slider: keep it short */
 "动态桌面声音" = "动态桌面声音";
+"使用电池时开启省电模式" = "使用电池时开启省电模式";
 /* Accessibility label of the volume slider and its speaker icon */
 "音量" = "音量";
 

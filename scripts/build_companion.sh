@@ -20,7 +20,7 @@ for TARGET_ARCH in $TARGET_ARCHS; do
       -target "$TARGET_ARCH-apple-macos14.0" -sdk "$SDK" \
       -module-cache-path "$WORK/ModuleCache-$TARGET_ARCH" \
       -framework AppKit -framework AVFoundation -framework ScreenSaver \
-      -framework CoreLocation -framework Security -framework ServiceManagement \
+      -framework CoreLocation -framework Security -framework ServiceManagement -framework IOKit \
       "${SOURCES[@]}" -o "$BINARY"
     printf '%s\n' "$DIGEST" > "$STAMP"
   fi

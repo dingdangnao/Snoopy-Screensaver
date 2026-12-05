@@ -185,6 +185,8 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if wallpaper.enabled != SnoopyPreferences.wallpaperEnabled {
             wallpaper.setEnabled(SnoopyPreferences.wallpaperEnabled)
+        } else {
+            wallpaper.preferencesChanged()
         }
         updateUsage()
         updateMenu()

@@ -30,6 +30,7 @@
 安装包和素材包均已放置在网盘文件夹中：
 
 * [Google Drive](https://drive.google.com/drive/folders/1BqMdResB0hqw-3jT-A-ECue_te9-zqjK?usp=share_link)
+* [Dropbox](https://www.dropbox.com/scl/fo/bnvazjlx40h83p6zfk7ba/ANTRpH-ND9bU1y9JP-MigfY?rlkey=55hz9p5g8e5b4bqinbjamtu1e&st=h8j1r5re&dl=0)
 * [百度网盘](https://pan.baidu.com/s/1EB9CyB1AxQBHx2dYaaEtvA?pwd=w6aa)，提取码：`w6aa`
 * [夸克网盘](https://pan.quark.cn/s/4eadaf761e47?pwd=DCt4)，提取码：`DCt4`
 

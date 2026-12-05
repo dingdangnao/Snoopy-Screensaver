@@ -84,3 +84,88 @@ public struct SelectionPolicy: Sendable {
         return max(1, Int((Double(max(1, relevanceWeight)) * historyFactor * 100).rounded()))
     }
 }
+
+/// One still scene of the wallpaper's power saving mode: an IdleScene with
+/// its palette and the character resting in a base pose.
+public struct StillSceneChoice: Codable, Sendable, Equatable {
+    public let idleSceneID: String
+    public let paletteID: String?
+    public let basePoseID: String
+
+    public init(idleSceneID: String, paletteID: String?, basePoseID: String) {
+        self.idleSceneID = idleSceneID
+        self.paletteID = paletteID
+        self.basePoseID = basePoseID
+    }
+}
+
+/// Still scenes change at wall-clock boundaries and are chosen from the slot
+/// number alone, so every display of a host shows the same scene and changes
+/// it at the same moment without coordinating.
+public enum StillScenePlanner {
+    public static let interval: TimeInterval = 300
+
+    public static func slot(at date: Date, interval: TimeInterval = interval) -> Int64 {
+        Int64((date.timeIntervalSince1970 / interval).rounded(.down))
+    }
+
+    public static func start(of slot: Int64, interval: TimeInterval = interval) -> Date {
+        Date(timeIntervalSince1970: TimeInterval(slot) * interval)
+    }
+
+    /// `salt` is zero for displays that show one scene together; a display
+    /// playing on its own passes its own value. The room differs from
+    /// `avoiding`, the one on screen, whenever there is a choice; displays
+    /// that disagree on it still agree whenever neither is the slot's pick.
+    public static func choice(
+        slot: Int64, salt: UInt64, avoiding: String? = nil,
+        idleScenes: [WeightedAsset],
+        palettes: (AssetRecord) -> [WeightedAsset],
+        basePoses: [WeightedAsset]
+    ) -> StillSceneChoice? {
+        let scenes = sorted(idleScenes)
+        guard var index = pick(scenes, seed: seed(slot, salt, 1)) else { return nil }
+        if scenes.count > 1, scenes[index].asset.id == avoiding {
+            index = (index + 1) % scenes.count
+        }
+        let idle = scenes[index].asset
+        let paletteChoices = sorted(palettes(idle))
+        let poses = sorted(basePoses)
+        guard let pose = pick(poses, seed: seed(slot, salt, 3)) else { return nil }
+        return StillSceneChoice(
+            idleSceneID: idle.id,
+            paletteID: pick(paletteChoices, seed: seed(slot, salt, 2)).map { paletteChoices[$0].asset.id },
+            basePoseID: poses[pose].asset.id
+        )
+    }
+
+    private static func sorted(_ assets: [WeightedAsset]) -> [WeightedAsset] {
+        assets.reduce(into: [String: WeightedAsset]()) { result, entry in
+            if let existing = result[entry.asset.id], existing.weight >= entry.weight { return }
+            result[entry.asset.id] = entry
+        }.values.sorted { $0.asset.id < $1.asset.id }
+    }
+
+    private static func pick(_ assets: [WeightedAsset], seed: UInt64) -> Int? {
+        let total = assets.reduce(0) { $0 + $1.weight }
+        guard total > 0 else { return nil }
+        var ticket = Int(mix(seed) % UInt64(total))
+        for (index, entry) in assets.enumerated() {
+            if ticket < entry.weight { return index }
+            ticket -= entry.weight
+        }
+        return assets.count - 1
+    }
+
+    private static func seed(_ slot: Int64, _ salt: UInt64, _ stream: UInt64) -> UInt64 {
+        UInt64(bitPattern: slot) &* 0x9E37_79B9_7F4A_7C15 ^ salt ^ (stream &* 0xD1B5_4A32_D192_ED03)
+    }
+
+    /// SplitMix64 finalizer.
+    private static func mix(_ value: UInt64) -> UInt64 {
+        var z = value &+ 0x9E37_79B9_7F4A_7C15
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}

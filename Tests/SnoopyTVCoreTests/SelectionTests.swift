@@ -735,4 +735,66 @@ final class SelectionTests: XCTestCase {
             memory: SelectionMemory()
         ))
     }
+
+    // MARK: Still scenes (wallpaper power saving)
+
+    private func weighted(_ ids: [String]) -> [WeightedAsset] {
+        ids.map { WeightedAsset(asset: AssetRecord(id: $0), weight: 1) }
+    }
+
+    private func stillChoice(slot: Int64, salt: UInt64 = 0, avoiding: String? = nil, scenes: [String]) -> StillSceneChoice? {
+        StillScenePlanner.choice(
+            slot: slot, salt: salt, avoiding: avoiding, idleScenes: weighted(scenes),
+            palettes: { [weak self] idle in self?.weighted(["\(idle.id)_P1", "\(idle.id)_P2"]) ?? [] },
+            basePoses: weighted(["BP1", "BP2", "BP3"])
+        )
+    }
+
+    func testStillSceneDependsOnlyOnSlotAndSalt() {
+        let scenes = (1...12).map { "IS\($0)" }
+        for slot in Int64(1000)..<1050 {
+            // Displays given the scenes in any order agree.
+            XCTAssertEqual(stillChoice(slot: slot, scenes: scenes), stillChoice(slot: slot, scenes: scenes.reversed()))
+        }
+        let unified = (Int64(0)..<40).map { stillChoice(slot: $0, scenes: scenes) }
+        let separate = (Int64(0)..<40).map { stillChoice(slot: $0, salt: 99, scenes: scenes) }
+        XCTAssertNotEqual(unified, separate)
+    }
+
+    func testStillSceneChangesRoomEverySlot() {
+        let scenes = ["IS1", "IS2", "IS3"]
+        var shown: String?
+        var rooms = Set<String>()
+        for slot in Int64(0)..<500 {
+            let next = stillChoice(slot: slot, avoiding: shown, scenes: scenes)
+            XCTAssertNotNil(next)
+            XCTAssertNotEqual(next?.idleSceneID, shown, "slot \(slot)")
+            XCTAssertTrue(next?.paletteID?.hasPrefix(next!.idleSceneID + "_") == true)
+            shown = next?.idleSceneID
+            rooms.insert(shown ?? "")
+        }
+        XCTAssertEqual(rooms, Set(scenes))
+        XCTAssertEqual(stillChoice(slot: 7, avoiding: "Only", scenes: ["Only"])?.idleSceneID, "Only")
+        XCTAssertNil(stillChoice(slot: 7, scenes: []))
+    }
+
+    func testDisplaysThatDisagreeConverge() {
+        let scenes = (1...10).map { "IS\($0)" }
+        var left: String? = "IS1", right: String? = "IS2"
+        var agreed = false
+        for slot in Int64(0)..<20 {
+            left = stillChoice(slot: slot, avoiding: left, scenes: scenes)?.idleSceneID
+            right = stillChoice(slot: slot, avoiding: right, scenes: scenes)?.idleSceneID
+            if left == right { agreed = true; break }
+        }
+        XCTAssertTrue(agreed)
+    }
+
+    func testStillSlotsFollowTheWallClock() {
+        let date = Date(timeIntervalSince1970: 1_800_000_123)
+        let slot = StillScenePlanner.slot(at: date)
+        XCTAssertEqual(slot, 6_000_000)
+        XCTAssertLessThanOrEqual(StillScenePlanner.start(of: slot), date)
+        XCTAssertGreaterThan(StillScenePlanner.start(of: slot + 1), date)
+    }
 }

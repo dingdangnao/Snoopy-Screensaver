@@ -183,6 +183,13 @@ public enum SnoopyPreferences {
         get { storedBool("SnoopyWallpaperSoundEnabled") }
         set { defaults.set(newValue, forKey: "SnoopyWallpaperSoundEnabled") }
     }
+    /// On battery (or in Low Power Mode) the wallpaper shows still scenes
+    /// that change now and then instead of animation. On by default.
+    public static var wallpaperPowerSavingOnBattery: Bool {
+        get { storedValue(forKey: "SnoopyWallpaperPowerSavingOnBattery") == nil
+            || storedBool("SnoopyWallpaperPowerSavingOnBattery") }
+        set { defaults.set(newValue, forKey: "SnoopyWallpaperPowerSavingOnBattery") }
+    }
     /// Linear gain, 0...1, applied on top of the system output volume.
     public static var soundVolume: Double {
         get {

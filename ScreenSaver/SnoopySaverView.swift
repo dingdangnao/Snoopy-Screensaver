@@ -35,6 +35,72 @@ private final class SnoopyFrameSequenceView: NSView {
     }
 }
 
+/// One IdleScene drawn once, without animation: palette, overlay, halftone,
+/// backdrop and the character resting in a base pose. Static layers cost the
+/// window server nothing until the next scene fades in over them.
+private final class SnoopyStillSceneView: NSView {
+    struct Piece {
+        let layer: CALayer
+        /// nil fills the view; otherwise placed like the playing sprite.
+        let sprite: SpriteRecord?
+        let fills: Bool
+    }
+
+    let choice: StillSceneChoice
+    private let sceneOffset: PointRecord?
+    private var pieces: [Piece] = []
+
+    init(frame: NSRect, choice: StillSceneChoice, background: NSColor, overlay: NSColor?,
+         halftone: CGImage?, backdrop: (image: CGImage, sprite: SpriteRecord?)?,
+         character: (image: CGImage, sprite: SpriteRecord?)?, sceneOffset: PointRecord?) {
+        self.choice = choice
+        self.sceneOffset = sceneOffset
+        super.init(frame: frame)
+        wantsLayer = true
+        autoresizingMask = [.width, .height]
+        layer?.backgroundColor = background.cgColor
+        func add(_ layer: CALayer, sprite: SpriteRecord?, fills: Bool) {
+            layer.contentsGravity = .resize
+            self.layer?.addSublayer(layer)
+            pieces.append(Piece(layer: layer, sprite: sprite, fills: fills))
+        }
+        if let overlay {
+            let layer = CALayer()
+            layer.backgroundColor = overlay.cgColor
+            add(layer, sprite: nil, fills: true)
+        }
+        if let halftone {
+            let layer = CALayer()
+            layer.contents = halftone
+            layer.opacity = 0.1
+            add(layer, sprite: nil, fills: true)
+        }
+        for piece in [backdrop, character].compactMap({ $0 }) {
+            let layer = CALayer()
+            layer.contents = piece.image
+            add(layer, sprite: piece.sprite, fills: false)
+        }
+        placePieces()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        placePieces()
+    }
+
+    private func placePieces() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for piece in pieces {
+            piece.layer.frame = piece.fills ? bounds
+                : SpritePlacementResolver.frame(for: piece.sprite, in: bounds, sceneOffset: sceneOffset)
+        }
+        CATransaction.commit()
+    }
+}
+
 private final class SnoopyMissingAssetsView: NSView {
     private let message = NSTextField(wrappingLabelWithString: "")
     private let destination: String
@@ -299,6 +365,25 @@ final class SnoopySaverView: ScreenSaverView {
         didSet { if hostSuppressesSound != oldValue { refreshSoundOutput() } }
     }
     private var startupFadeHasBegun = false
+    /// Set by the wallpaper host on battery or in Low Power Mode: show still
+    /// scenes that change every few minutes instead of animation.
+    @objc var hostPowerSaving = false {
+        didSet {
+            guard hostPowerSaving != oldValue else { return }
+            DispatchQueue.main.async { [weak self] in self?.applyPowerSaving() }
+        }
+    }
+    private var stillMode = false
+    private var stillView: SnoopyStillSceneView?
+    private var retiringStillViews: [SnoopyStillSceneView] = []
+    private var stillTimer: Timer?
+    private var stillGeneration: UInt64 = 0
+    /// "Next scene" presses while still; every display counts them alike.
+    private var stillNudges: UInt64 = 0
+    private let stillSalt = UInt64.random(in: 1...UInt64.max)
+    /// The still scene animation resumes in, so leaving is not a cut.
+    private var stillResume: StillSceneChoice?
+    private var stillExitPoll: Timer?
     private var missingAssetsView: SnoopyMissingAssetsView?
     private var missingAssetsTimer: Timer?
     private let companionUsageID = UUID().uuidString
@@ -407,6 +492,10 @@ final class SnoopySaverView: ScreenSaverView {
         missingAssetsTimer = nil
         missingAssetsView?.removeFromSuperview()
         missingAssetsView = nil
+        if hostPowerSaving {
+            enterStillMode(fadeDuration: 0)
+            return
+        }
         installStartupFade()
         refreshWeatherIfNeeded()
         startDisplaySynchronization()
@@ -414,6 +503,260 @@ final class SnoopySaverView: ScreenSaverView {
             cancelPendingAdvance()
             playNext()
         }
+    }
+
+    // MARK: Power saving: still scenes
+
+    /// Normal playback has been torn down under the still scene.
+    private var normalPlaybackSuspended = false
+
+    private var stillInterval: TimeInterval {
+        ProcessInfo.processInfo.environment["SNOOPY_TEST_STILL_SECONDS"].flatMap(Double.init)
+            .map { max(5, $0) } ?? StillScenePlanner.interval
+    }
+
+    private lazy var stillHalftoneImage: CGImage? = halftoneImageURL()
+        .flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
+        .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+
+    private func applyPowerSaving() {
+        guard !isStopping, store != nil, missingAssetsView == nil else { return }
+        if hostPowerSaving, !stillMode {
+            enterStillMode(fadeDuration: 1)
+        } else if !hostPowerSaving, stillMode {
+            exitStillMode()
+        }
+    }
+
+    private func enterStillMode(fadeDuration: TimeInterval) {
+        guard let store else { return }
+        stillExitPoll?.invalidate()
+        stillExitPoll = nil
+        // Settle into the room already on screen; the planned scenes take
+        // over at the next boundary.
+        let choice = stillView?.choice ?? currentStillChoice(store: store) ?? plannedStillChoice(store: store)
+        guard let choice, let view = makeStillView(choice, store: store) else {
+            NSLog("SnoopyTVScreenSaver: no still scene available; power saving keeps animating")
+            return
+        }
+        stillMode = true
+        NSLog("SnoopyTVScreenSaver: power saving on; still scene %@+%@", choice.idleSceneID, choice.basePoseID)
+        showStill(view, fadeDuration: fadeDuration)
+        scheduleStillRotation()
+    }
+
+    private func exitStillMode() {
+        stillMode = false
+        stillTimer?.invalidate()
+        stillTimer = nil
+        // A fade that has not finished must not tear the animation down.
+        stillGeneration &+= 1
+        NSLog("SnoopyTVScreenSaver: power saving off")
+        guard normalPlaybackSuspended, let still = stillView else {
+            // The animation never stopped: let it show through again.
+            fadeOutStills(duration: 0.6)
+            return
+        }
+        normalPlaybackSuspended = false
+        stillResume = still.choice
+        resetPlaybackSession()
+        beginAvailablePlayback()
+        // The animation mounts its surfaces above the still scene, starting
+        // from the same room and pose. Keep the still underneath until then,
+        // so a slow start never shows the black root layer.
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        var mountedAt: TimeInterval?
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] timer in
+            guard let self, !self.stillMode, !self.isStopping else { timer.invalidate(); return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if mountedAt == nil, self.isPlaying, self.hasMountedNormalIdleSurface || self.playerLayer != nil {
+                mountedAt = now
+            }
+            if let mountedAt, now - mountedAt >= 1 {
+                self.removeStills()
+            } else if now - startedAt < 60 {
+                return
+            }
+            timer.invalidate()
+            if self.stillExitPoll === timer { self.stillExitPoll = nil }
+        }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        stillExitPoll = timer
+    }
+
+    /// Stopping the view: no fades, nothing left behind.
+    private func endStillMode() {
+        stillMode = false
+        normalPlaybackSuspended = false
+        stillTimer?.invalidate()
+        stillTimer = nil
+        stillExitPoll?.invalidate()
+        stillExitPoll = nil
+        stillGeneration &+= 1
+        stillResume = nil
+        removeStills()
+    }
+
+    private func removeStills() {
+        stillView?.removeFromSuperview()
+        stillView = nil
+        retiringStillViews.forEach { $0.removeFromSuperview() }
+        retiringStillViews.removeAll()
+    }
+
+    private func fadeOutStills(duration: TimeInterval) {
+        let views = [stillView].compactMap { $0 } + retiringStillViews
+        stillView = nil
+        retiringStillViews.removeAll()
+        guard !views.isEmpty else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            views.forEach { $0.animator().alphaValue = 0 }
+        } completionHandler: {
+            DispatchQueue.main.async { views.forEach { $0.removeFromSuperview() } }
+        }
+    }
+
+    /// Fades `view` in above everything; once it covers the screen the
+    /// animation underneath (or the previous still scene) is released.
+    private func showStill(_ view: SnoopyStillSceneView, fadeDuration: TimeInterval) {
+        stillGeneration &+= 1
+        let generation = stillGeneration
+        if let previous = stillView { retiringStillViews.append(previous) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        view.alphaValue = fadeDuration > 0 ? 0 : 1
+        addSubview(view, positioned: .above, relativeTo: nil)
+        CATransaction.commit()
+        stillView = view
+        let finish = { [weak self] in
+            guard let self, self.stillGeneration == generation, self.stillMode else { return }
+            self.retiringStillViews.forEach { $0.removeFromSuperview() }
+            self.retiringStillViews.removeAll()
+            self.suspendNormalPlayback()
+        }
+        guard fadeDuration > 0 else { finish(); return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = fadeDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            view.animator().alphaValue = 1
+        } completionHandler: {
+            DispatchQueue.main.async(execute: finish)
+        }
+    }
+
+    private func suspendNormalPlayback() {
+        guard !normalPlaybackSuspended else { return }
+        normalPlaybackSuspended = true
+        cancelPendingAdvance()
+        stopDisplaySynchronization()
+        cleanCurrentPlayback()
+        retirePreviousPlaybackSurfaces()
+        setAmbientScene(nil, context: nil, fadeDuration: 0.3)
+        SnoopyAudioFocus.release(self)
+        frameDecodeQueue.cancelAllOperations()
+        decodedFrameCache.invalidate(clearCache: true)
+        idleBackdropImage = nil
+        mediaDurations.removeAll()
+        startupFadeView?.removeFromSuperview()
+        startupFadeView = nil
+        layer?.backgroundColor = NSColor.black.cgColor
+    }
+
+    private func scheduleStillRotation() {
+        stillTimer?.invalidate()
+        let interval = stillInterval
+        let next = StillScenePlanner.start(of: StillScenePlanner.slot(at: Date(), interval: interval) + 1, interval: interval)
+        let timer = Timer(fire: next.addingTimeInterval(0.05), interval: 0, repeats: false) { [weak self] _ in
+            guard let self, self.stillMode, !self.isStopping else { return }
+            self.showPlannedStill(fadeDuration: 1.5)
+            self.scheduleStillRotation()
+        }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        stillTimer = timer
+    }
+
+    private func showPlannedStill(fadeDuration: TimeInterval) {
+        guard let store else { return }
+        guard let choice = plannedStillChoice(store: store), choice != stillView?.choice,
+              let view = makeStillView(choice, store: store) else { return }
+        NSLog("SnoopyTVScreenSaver: still scene %@+%@", choice.idleSceneID, choice.basePoseID)
+        showStill(view, fadeDuration: fadeDuration)
+    }
+
+    /// The IdleScene and pose playing now, when it can be shown still.
+    private func currentStillChoice(store: AssetStore) -> StillSceneChoice? {
+        guard let idleID = sessionState.currentIdleSceneID,
+              let poseID = sessionState.currentBasePoseID ?? pendingBasePoseID,
+              let idle = stillAsset(idleID, store: store), firstHEICName(in: idle) != nil,
+              stillAsset(poseID, store: store)?.kind == "characterBasePose" else { return nil }
+        return StillSceneChoice(idleSceneID: idleID, paletteID: currentPaletteAssetID, basePoseID: poseID)
+    }
+
+    private func plannedStillChoice(store: AssetStore) -> StillSceneChoice? {
+        let context = currentContext()
+        let eligible = store.eligible(store.playableAssets(), on: context.date)
+        let policy = SelectionPolicy()
+        let memory = SelectionMemory()
+        let scenes = policy.weightedAssets(
+            from: eligible.filter { $0.kind == "idleScene" && firstHEICName(in: $0) != nil },
+            context: context, memory: memory, pool: "idleScenes")
+        let poses = policy.weightedAssets(
+            from: eligible.filter { $0.kind == "characterBasePose" },
+            context: context, memory: memory, pool: "basePoses")
+        let allPalettes = store.eligible(store.index.assets, on: context.date).filter { $0.kind == "scenePalette" }
+        // Displays showing one scene share the plan; others each pick their own.
+        let salt = (usesUnifiedDisplays ? 0 : stillSalt) ^ (stillNudges &* 0xA24B_AED4_963E_E407)
+        return StillScenePlanner.choice(
+            slot: StillScenePlanner.slot(at: context.date, interval: stillInterval), salt: salt,
+            avoiding: stillView?.choice.idleSceneID,
+            idleScenes: scenes,
+            palettes: { idle in
+                var palettes = allPalettes
+                let related = palettes.filter { $0.scenePalette?.parentIdleSceneIDs?.contains(idle.id) == true }
+                if !related.isEmpty { palettes = related }
+                let excluded = Set(idle.idleScene?.exclusions?.excludedPalettes ?? [])
+                palettes.removeAll { excluded.contains($0.id) }
+                return policy.weightedAssets(from: palettes, context: context, memory: memory, pool: "palettes")
+            },
+            basePoses: poses
+        )
+    }
+
+    private func stillAsset(_ id: String, store: AssetStore) -> AssetRecord? {
+        playbackGraph?.assetsByID[id] ?? store.index.assets.first { $0.id == id }
+    }
+
+    /// Decodes once, at the size the display shows: a still scene can afford
+    /// the detail that 24 fps decoding cannot.
+    private func stillPixelSize(for sprite: SpriteRecord?) -> Int {
+        let frame = SpritePlacementResolver.frame(for: sprite, in: bounds)
+        let scale = window?.backingScaleFactor ?? 2
+        let displaySize = Int(ceil(max(frame.width, frame.height) * scale))
+        return max(1, min(sprite?.assetSize?.max() ?? 1920, displaySize))
+    }
+
+    private func makeStillView(_ choice: StillSceneChoice, store: AssetStore) -> SnoopyStillSceneView? {
+        guard let idle = stillAsset(choice.idleSceneID, store: store),
+              let pose = stillAsset(choice.basePoseID, store: store),
+              let directory = try? store.url(for: idle),
+              let backdropName = firstHEICName(in: idle) else { return nil }
+        let backdropSprite = idle.sprites.first
+        guard let backdrop = decodedCGImage(at: directory.appendingPathComponent(backdropName),
+                                            maxPixelSize: stillPixelSize(for: backdropSprite)) else { return nil }
+        // The first frame of the base pose's loop: where its animation
+        // starts again when power saving ends.
+        let poseSprite = pose.sprites.first { $0.spriteType == "frameSequence" }
+        let character = phasedFrameURLs(for: pose, store: store, minimumDuration: 0).first
+            .flatMap { decodedCGImage(at: $0, maxPixelSize: stillPixelSize(for: poseSprite)) }
+        let palette = colors(ofPalette: choice.paletteID.flatMap { stillAsset($0, store: store) }, store: store)
+        return SnoopyStillSceneView(
+            frame: bounds, choice: choice, background: palette.background, overlay: palette.overlay,
+            halftone: stillHalftoneImage, backdrop: (backdrop, backdropSprite),
+            character: character.map { ($0, poseSprite) }, sceneOffset: idle.idleScene?.sceneOffset
+        )
     }
 
     private func showMissingAssets() {
@@ -465,6 +808,14 @@ final class SnoopySaverView: ScreenSaverView {
         synchronizedDecisionUptime = nil
         deferredDisplaySnapshot = nil
         awaitingDisplayRestart = false
+        if let resume = stillResume {
+            // Continue in the room the still scene showed, from the pose it
+            // showed, rather than opening with an ActiveScene.
+            beginIdleScene(resume.idleSceneID)
+            sessionState.currentBasePoseID = resume.basePoseID
+            currentPaletteAssetID = resume.paletteID
+            hasPlayedInitialActiveScene = true
+        }
     }
 
     private func startDisplaySynchronization() {
@@ -676,6 +1027,7 @@ final class SnoopySaverView: ScreenSaverView {
 
     override func stopAnimation() {
         isStopping = true
+        endStillMode()
         if let screenSaverStopObserver { DistributedNotificationCenter.default().removeObserver(screenSaverStopObserver) }
         screenSaverStopObserver = nil
         missingAssetsTimer?.invalidate()
@@ -743,6 +1095,8 @@ final class SnoopySaverView: ScreenSaverView {
             "displaySyncRevision": displaySyncRevision,
             "displaySyncDirectory": displayCoordinator?.coordinationDirectory.path ?? "",
             "currentAssetID": currentAssetID ?? "",
+            "powerSaving": stillMode,
+            "stillSceneID": stillView.map { "\($0.choice.idleSceneID)+\($0.choice.basePoseID)" } ?? "",
             "soundAudible": emitsSound,
             "soundClipsResolved": spriteAudioByMediaURL.count,
             "ambientBed": ambientAudio.diagnostics,
@@ -779,7 +1133,7 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     override func animateOneFrame() {
-        guard !isStopping, store != nil else { return }
+        guard !isStopping, !stillMode, store != nil else { return }
         if !isStopping, Date().timeIntervalSince(lastCompanionHeartbeat) >= 60 { refreshWeatherIfNeeded() }
         refreshSoundOutput()
         if !isStopping, !isPlaying, advanceWorkItem == nil, !isDisplayFollower {
@@ -1261,7 +1615,7 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func playNext() {
-        guard !isStopping, !isDisplayFollower || applyingDisplaySnapshot, let store else {
+        guard !isStopping, !stillMode, !isDisplayFollower || applyingDisplaySnapshot, let store else {
             return
         }
         if !applyingDisplaySnapshot { publishDisplaySnapshot(.advance) }
@@ -1340,6 +1694,7 @@ final class SnoopySaverView: ScreenSaverView {
                 NSLog("SnoopyTVScreenSaver: ERROR committed playback with no visible surface")
             }
             saveSelectionMemory()
+            stillResume = nil
         }
     }
 
@@ -1414,6 +1769,11 @@ final class SnoopySaverView: ScreenSaverView {
     /// and a transition that is already running is the answer itself. With
     /// Unified Displays the leader decides and its snapshots carry the rest.
     @objc func advanceToNextScene() {
+        if stillMode, !isStopping {
+            stillNudges &+= 1
+            showPlannedStill(fadeDuration: 1.5)
+            return
+        }
         guard isPlaying, !isStopping, !isDisplayFollower,
               transitionHostView == nil, transitionRetryWorkItem == nil else { return }
         if playerLayer != nil {
@@ -2471,7 +2831,7 @@ final class SnoopySaverView: ScreenSaverView {
     /// first to start owns the output until it stops. Hosts have reported
     /// `isPreview` wrongly in both directions, so size decides as well.
     private var emitsSound: Bool {
-        guard bounds.width >= 400, !isPreview || bounds.width >= 800, !isStopping, !soundSuppressed,
+        guard bounds.width >= 400, !isPreview || bounds.width >= 800, !isStopping, !stillMode, !soundSuppressed,
               !hostSuppressesSound,
               spriteAudio?.isEmpty == false || ambientBeds?.isEmpty == false,
               ProcessInfo.processInfo.environment["SNOOPY_DISABLE_SOUND"] != "1" else { return false }
@@ -3965,6 +4325,10 @@ final class SnoopySaverView: ScreenSaverView {
             asset = sessionChoice(from: palettes, pool: "palettes", context: context)
             if idleScene != nil { currentPaletteAssetID = asset?.id }
         }
+        return colors(ofPalette: asset, store: store)
+    }
+
+    private func colors(ofPalette asset: AssetRecord?, store: AssetStore) -> (background: NSColor, overlay: NSColor?) {
         guard let asset else {
             return (NSColor(calibratedRed: 0.98, green: 0.72, blue: 0.37, alpha: 1), nil)
         }

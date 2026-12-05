@@ -37,6 +37,7 @@
 "屏保声音" = "화면 보호기 사운드";
 /* Checkbox. Shares one row with the previous checkbox and the volume slider: keep it short */
 "动态桌面声音" = "배경화면 사운드";
+"使用电池时开启省电模式" = "배터리 사용 시 절전 모드";
 /* Accessibility label of the volume slider and its speaker icon */
 "音量" = "음량";
 

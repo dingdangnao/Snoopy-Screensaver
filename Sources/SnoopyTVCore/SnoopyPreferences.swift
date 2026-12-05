@@ -195,6 +195,15 @@ public enum SnoopyPreferences {
         get { storedBool("SnoopyLiveContinuityEnabled") }
         set { defaults.set(newValue, forKey: "SnoopyLiveContinuityEnabled") }
     }
+    public static var quietDesktopEnabled: Bool {
+        get { storedBool("SnoopyQuietDesktopEnabled") }
+        set { defaults.set(newValue, forKey: "SnoopyQuietDesktopEnabled") }
+    }
+    /// automatic, dark, system or off. Unknown values keep the original look.
+    public static var nightAppearance: String {
+        get { storedString("SnoopyNightAppearance") ?? "off" }
+        set { defaults.set(newValue, forKey: "SnoopyNightAppearance") }
+    }
     /// Linear gain, 0...1, applied on top of the system output volume.
     public static var soundVolume: Double {
         get {

@@ -161,3 +161,91 @@ public final class DecodedFrameCache<Value>: @unchecked Sendable {
         return Statistics(bytes: bytes, count: entries.count, pending: pending.count)
     }
 }
+
+/// A main-thread playback clock. Pausing preserves pending delays instead of
+/// allowing scene/watchdog callbacks to expire while the picture is frozen.
+public final class PlaybackClock {
+    private final class Job {
+        let id = UUID()
+        let work: DispatchWorkItem
+        var remaining: TimeInterval
+        var deadline: TimeInterval = 0
+        var scheduled: DispatchWorkItem?
+        init(_ delay: TimeInterval, _ work: DispatchWorkItem) { remaining = delay; self.work = work }
+    }
+    private final class TimerEntry {
+        weak var timer: Timer?
+        var remaining: TimeInterval = 0
+        init(_ timer: Timer) { self.timer = timer }
+    }
+    private var jobs: [UUID: Job] = [:]
+    private var timers: [TimerEntry] = []
+    private var pausedAt: TimeInterval?
+    private var excluded: TimeInterval = 0
+    public var isPaused: Bool { pausedAt != nil }
+    public var now: TimeInterval { (pausedAt ?? ProcessInfo.processInfo.systemUptime) - excluded }
+    public init() {}
+
+    public func asyncAfter(deadline: DispatchTime, execute work: DispatchWorkItem) {
+        let real = DispatchTime.now().uptimeNanoseconds
+        let delay = deadline.uptimeNanoseconds > real ? Double(deadline.uptimeNanoseconds - real) / 1e9 : 0
+        let job = Job(delay, work)
+        jobs[job.id] = job
+        if !isPaused { arm(job) }
+    }
+    public func asyncAfter(deadline: DispatchTime, execute block: @escaping () -> Void) {
+        asyncAfter(deadline: deadline, execute: DispatchWorkItem(block: block))
+    }
+    public func async(execute block: @escaping () -> Void) { asyncAfter(deadline: .now(), execute: block) }
+    private func arm(_ job: Job) {
+        job.deadline = ProcessInfo.processInfo.systemUptime + job.remaining
+        let scheduled = DispatchWorkItem { [weak self, weak job] in
+            guard let self, let job, !self.isPaused, self.jobs.removeValue(forKey: job.id) != nil else { return }
+            if !job.work.isCancelled { job.work.perform() }
+        }
+        job.scheduled = scheduled
+        DispatchQueue.main.asyncAfter(deadline: .now() + job.remaining, execute: scheduled)
+    }
+    public func setPaused(_ paused: Bool) {
+        guard paused != isPaused else { return }
+        let time = ProcessInfo.processInfo.systemUptime
+        if paused {
+            pausedAt = time
+            for job in jobs.values { job.remaining = max(0, job.deadline - time); job.scheduled?.cancel() }
+            for entry in timers {
+                guard let timer = entry.timer, timer.isValid else { continue }
+                entry.remaining = max(0, timer.fireDate.timeIntervalSinceNow)
+                timer.fireDate = .distantFuture
+            }
+        } else {
+            excluded += time - (pausedAt ?? time)
+            pausedAt = nil
+            for job in Array(jobs.values) {
+                if job.work.isCancelled { jobs.removeValue(forKey: job.id) } else { arm(job) }
+            }
+            timers.removeAll { $0.timer?.isValid != true }
+            for entry in timers { entry.timer?.fireDate = Date().addingTimeInterval(entry.remaining) }
+        }
+    }
+    private func track(_ timer: Timer) -> Timer {
+        timers.removeAll { $0.timer?.isValid != true }
+        let entry = TimerEntry(timer)
+        if isPaused { entry.remaining = max(0, timer.fireDate.timeIntervalSinceNow); timer.fireDate = .distantFuture }
+        timers.append(entry)
+        return timer
+    }
+    public func timer(timeInterval: TimeInterval, repeats: Bool, block: @escaping (Timer) -> Void) -> Timer {
+        track(Timer(timeInterval: timeInterval, repeats: repeats, block: block))
+    }
+    public func timer(fire: Date, interval: TimeInterval, repeats: Bool, block: @escaping (Timer) -> Void) -> Timer {
+        track(Timer(fire: fire, interval: interval, repeats: repeats, block: block))
+    }
+    public func cancelAll() {
+        jobs.values.forEach { $0.scheduled?.cancel(); $0.work.cancel() }
+        jobs.removeAll()
+        timers.forEach { $0.timer?.invalidate() }
+        timers.removeAll()
+        pausedAt = nil
+        excluded = 0
+    }
+}

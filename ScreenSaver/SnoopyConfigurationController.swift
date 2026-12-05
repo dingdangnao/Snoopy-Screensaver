@@ -275,6 +275,8 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     private static let repository = "dingdangnao/Snoopy-Screensaver"
     private static let repositoryURL = URL(string: "https://github.com/\(repository)")!
     private var stateObserver: NSObjectProtocol?
+    /// Displays connected or removed while the window is open.
+    private var screenObserver: NSObjectProtocol?
     private var usageHeartbeat: Timer?
     private let weatherSwitch = NSSwitch()
     private let providerPopup = NSPopUpButton()
@@ -303,6 +305,8 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     private let refreshButton = NSButton(title: L("更新天气"), target: nil, action: nil)
     private let locateButton = NSButton(title: L("获取位置"), target: nil, action: nil)
     private var keyRow: SnoopySettingsRowView!
+    /// Hidden while only one display is connected; the stored choice is kept.
+    private var unifiedDisplaysRow: SnoopySettingsRowView!
     private var hostRow: NSView!
     private var cityRow: NSView!
     private var rows: [SnoopySettingsRowView] = []
@@ -343,6 +347,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         assetCheckTask?.cancel()
         credentialCheckTask?.cancel()
         if let stateObserver { DistributedNotificationCenter.default().removeObserver(stateObserver) }
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         let id = usageID
         Task { @MainActor in SnoopyCompanionBridge.setUsage(id: id, active: false, kind: "settings") }
     }
@@ -595,9 +600,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
             row(L("开机启动"), [loginSettingsButton, loginItemSwitch], controls: [loginItemSwitch]),
             row(L("软件更新"), [updateButton]),
         ])
+        unifiedDisplaysRow = row(L("统一显示器"), [unifiedDisplaysSwitch])
         displaySection = section(L("显示与声音"), identifier: "settings.display", rows: [
             row(L("动态桌面"), [wallpaperSwitch]),
-            row(L("统一显示器"), [unifiedDisplaysSwitch]),
+            unifiedDisplaysRow,
             row(L("屏保声音"), detail: saverSoundNote, [soundSwitch]),
             row(L("动态桌面声音"), detail: wallpaperSoundNote, [wallpaperSoundSwitch]),
             row(L("音量"), [speaker("speaker.fill"), volumeSlider, speaker("speaker.wave.3.fill")], controls: [volumeSlider]),
@@ -953,8 +959,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         // The wallpaper's sound follows the wallpaper; its own choice is kept.
         let wallpaperSound = wallpaperSwitch.state == .on && wallpaperSoundSwitch.state == .on
         // Several displays play sound only while they show the same scene.
+        let displayCount = NSScreen.screens.count
         let soundAllowed = SnoopyPreferences.soundAllowed(
-            unifiedDisplays: unifiedDisplaysSwitch.state == .on, displayCount: NSScreen.screens.count)
+            unifiedDisplays: unifiedDisplaysSwitch.state == .on, displayCount: displayCount)
+        unifiedDisplaysRow.isHidden = displayCount <= 1
         soundSwitch.isEnabled = soundAllowed
         wallpaperSoundSwitch.isEnabled = soundAllowed && wallpaperSwitch.state == .on
         volumeSlider.isEnabled = soundAllowed && (soundSwitch.state == .on || wallpaperSound)
@@ -1022,6 +1030,13 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
                 }
             }
         }
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.updateEnabledState() }
+            }
+        }
     }
     @objc private func done(_ sender: Any?) { finish(returnCode: .OK) }
     @objc private func openProject(_ sender: Any?) {
@@ -1041,6 +1056,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         credentialQueryGeneration += 1
         credentialCheckTask?.cancel(); credentialCheckTask = nil
         if let stateObserver { DistributedNotificationCenter.default().removeObserver(stateObserver); self.stateObserver = nil }
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver); self.screenObserver = nil }
         SnoopyCompanionBridge.setUsage(id: usageID, active: false, kind: "settings")
         if let parent = panel.sheetParent { parent.endSheet(panel, returnCode: returnCode) }
         else { panel.orderOut(nil) }

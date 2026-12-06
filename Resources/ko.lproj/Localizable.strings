@@ -37,6 +37,62 @@
 "屏保声音" = "화면 보호기 사운드";
 /* Checkbox. Shares one row with the previous checkbox and the volume slider: keep it short */
 "动态桌面声音" = "배경화면 사운드";
+/* Settings row (macOS 26+): how Snoopy is shown */
+"播放方式" = "표시 방식";
+/* Choice: the screen saver with Snoopy's own live wallpaper */
+"传统方式" = "기존 방식";
+/* Choice: Snoopy as the system wallpaper for the desktop, lock screen and screen saver */
+"系统壁纸" = "시스템 배경화면";
+/* Button: opens the Wallpaper pane of System Settings */
+"打开墙纸设置…" = "배경화면 설정 열기…";
+/* Settings row: sound while the desktop shows Snoopy */
+"桌面声音" = "데스크탑 사운드";
+/* Info button beside the playback choice */
+"两种播放方式的区别" = "두 표시 방식의 차이";
+/* Info: the classic way, a plus */
+"支持 macOS 14 及以上的所有版本。" = "macOS 14 이상 모든 버전에서 사용할 수 있습니다.";
+/* Info: the classic way, a drawback */
+"屏保、锁屏和动态桌面分开播放，切换时画面会重新开始。" = "화면 보호기, 잠금 화면, 라이브 배경화면이 따로 재생되어 전환할 때마다 처음부터 다시 재생됩니다.";
+/* Info: the classic way, a drawback */
+"锁屏有时会显示系统默认墙纸。" = "잠금 화면에 macOS 기본 배경화면이 표시될 때가 있습니다.";
+/* Info: heading for the system wallpaper way */
+"系统壁纸（macOS 26 及以上）" = "시스템 배경화면(macOS 26 이상)";
+/* Info: the system wallpaper way, a plus */
+"桌面、锁屏和屏保是同一段连续的播放，切换时画面不中断。" = "데스크탑, 잠금 화면, 화면 보호기가 하나로 이어서 재생되어 전환해도 끊기지 않습니다.";
+/* Info: the system wallpaper way, a plus */
+"在系统设置的“墙纸”中选择 Snoopy 来开启或关闭。" = "배경화면 설정에서 Snoopy를 선택해 켜거나 끕니다.";
+/* Info: the system wallpaper way, a drawback */
+"借助 macOS 尚未公开的墙纸功能实现，今后的系统更新中可能会有变化。" = "아직 공개되지 않은 macOS 배경화면 기능을 활용하므로 향후 macOS 업데이트에서 달라질 수 있습니다.";
+/* Setup guide: a button that skips the current step */
+"跳过" = "건너뛰기";
+/* Setup guide: which step is showing, then how many there are */
+"第 %d 步，共 %d 步" = "%d단계 / 총 %d단계";
+/* Setup guide: step 1 heading */
+"把 Snoopy 设为墙纸" = "Snoopy를 배경화면으로 설정";
+/* Setup guide: step 1 text */
+"在系统设置的“墙纸”中选择 Snoopy，桌面就会开始播放。" = "시스템 설정의 '배경화면'에서 Snoopy를 선택하면 데스크탑에서 재생이 시작됩니다.";
+/* Setup guide: step 2 heading */
+"把屏幕保护程序设为“自动”" = "화면 보호기를 '자동'으로 설정";
+/* Setup guide: step 2 text */
+"在系统设置的“屏幕保护程序”中选择“自动”，锁屏和屏保会接着桌面上的画面继续播放。" = "시스템 설정의 '화면 보호기'에서 '자동'을 선택하면 잠금 화면과 화면 보호기가 데스크탑 화면에 이어서 재생됩니다.";
+/* Button: opens the Screen Saver pane of System Settings */
+"打开屏幕保护程序设置…" = "화면 보호기 설정 열기…";
+/* Setup guide: heading when both steps are done */
+"设置完成" = "설정 완료";
+/* Setup guide: text when both steps are done */
+"桌面、锁屏和屏保现在是同一段连续的播放。" = "이제 데스크탑, 잠금 화면, 화면 보호기가 하나로 이어서 재생됩니다.";
+/* Setup guide: heading after a step was skipped */
+"稍后也可以设置" = "나중에 설정할 수도 있습니다";
+/* Setup guide: text after a step was skipped */
+"没设置好时，“播放方式”旁会出现提示图标，点它就能继续设置。" = "설정이 끝날 때까지 '표시 방식' 옆에 알림 아이콘이 표시됩니다. 클릭하면 이어서 설정할 수 있습니다.";
+/* Status: the screen saver still needs Automatic */
+"请在系统设置中把屏幕保护程序设为“自动”。" = "시스템 설정에서 화면 보호기를 '자동'으로 설정하세요.";
+/* Status: Snoopy is not chosen yet */
+"请在系统设置中选择 Snoopy 作为墙纸，屏幕保护程序设为“自动”。" = "시스템 설정에서 배경화면으로 Snoopy를 선택하고 화면 보호기를 '자동'으로 설정하세요.";
+/* Info: the classic way, a plus */
+"更适合想要自定义墙纸的用户。" = "직접 고른 배경화면을 쓰고 싶은 경우에 적합합니다.";
+/* Info: the system wallpaper way, a requirement */
+"需要在系统设置中把屏幕保护程序设为“自动”。" = "시스템 설정에서 화면 보호기를 '자동'으로 설정해야 합니다.";
 "使用电池时开启省电模式" = "배터리 사용 시 절전 모드";
 /* Accessibility label of the volume slider and its speaker icon */
 "音量" = "음량";
@@ -274,3 +330,18 @@
 "正在验证安装包…" = "설치 프로그램 확인 중…";
 /* Button: stops the download */
 "取消" = "취소";
+
+/* Uninstalling Snoopy from settings */
+"卸载 Snoopy…" = "Snoopy 제거…";
+"卸载 Snoopy？" = "Snoopy를 제거하시겠습니까?";
+"卸载" = "제거";
+"Snoopy 已卸载" = "Snoopy가 제거되었습니다";
+"Snoopy 未能完全卸载" = "Snoopy를 완전히 제거하지 못했습니다";
+"好" = "확인";
+"同时删除素材包" = "에셋 팩도 삭제";
+"素材包以后也可以手动删除：" = "에셋 팩은 나중에 직접 삭제할 수도 있습니다:";
+"Snoopy 已移到废纸篓。" = "Snoopy를 휴지통으로 옮겼습니다.";
+"Snoopy 和素材包已移到废纸篓。" = "Snoopy와 에셋 팩을 휴지통으로 옮겼습니다.";
+"素材包保留在 %@。" = "에셋 팩은 %@에 남아 있습니다.";
+"若桌面或屏保仍是 Snoopy，请在系统设置中另选。" = "데스크탑이나 화면 보호기가 계속 Snoopy이면 시스템 설정에서 다른 항목을 선택하십시오.";
+"以下项目请手动删除：" = "다음 항목은 직접 삭제하십시오:";

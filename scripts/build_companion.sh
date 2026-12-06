@@ -43,6 +43,23 @@ for LPROJ in "$ROOT"/Resources/*.lproj; do
 done
 IDENTITY="${SNOOPY_COMPANION_SIGN_IDENTITY:-${EXPANDED_CODE_SIGN_IDENTITY:--}}"
 if [ -z "$IDENTITY" ]; then IDENTITY=-; fi
+# The system wallpaper (macOS 26 and later) is an extension inside the app,
+# signed before the app seals it. It takes the saver's resources: in Xcode
+# those of the saver being built, elsewhere SNOOPY_SAVER_RESOURCES.
+SAVER_RESOURCES="${SNOOPY_SAVER_RESOURCES:-}"
+if [ -z "$SAVER_RESOURCES" ] && [ -n "${TARGET_BUILD_DIR:-}" ] && [ -n "${UNLOCALIZED_RESOURCES_FOLDER_PATH:-}" ]; then
+  SAVER_RESOURCES="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+fi
+SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version | cut -d . -f 1)"
+rm -rf "$DEST/Contents/Extensions"
+if [ "$SDK_MAJOR" -ge 26 ] && [ "${SNOOPY_SKIP_WALLPAPER_EXTENSION:-0}" != 1 ]; then
+  [ -n "$SAVER_RESOURCES" ] || { echo 'set SNOOPY_SAVER_RESOURCES to the saver resources' >&2; exit 2; }
+  mkdir -p "$DEST/Contents/Extensions"
+  SNOOPY_WALLPAPER_SIGN_IDENTITY="$IDENTITY" \
+    "$ROOT/scripts/build_wallpaper_extension.sh" "$DEST/Contents/Extensions/SnoopyWallpaper.appex" "$SAVER_RESOURCES"
+else
+  echo 'warning: macOS 26 SDK missing; Snoopy.app is built without the system wallpaper' >&2
+fi
 if [ "$IDENTITY" = - ]; then
   codesign --force --sign - "$DEST"
 else

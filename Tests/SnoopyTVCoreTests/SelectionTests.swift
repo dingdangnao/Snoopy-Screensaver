@@ -829,6 +829,23 @@ final class SelectionTests: XCTestCase {
         XCTAssertTrue(agreed)
     }
 
+    func testSelectionMemoryIsKeptInTheHostsOwnFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SnoopyMemory-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("Snoopy/SelectionMemory.json")
+        var memory = SelectionMemory()
+        memory.record("IS1", in: "idleScenes")
+        memory.record("IS2", in: "idleScenes")
+        SnoopyPreferences.save(selectionMemory: memory, file: file)
+        XCTAssertEqual(SnoopyPreferences.selectionMemory(file: file)?.recentIDs(in: "idleScenes"), ["IS2", "IS1"])
+        memory.record("IS3", in: "idleScenes")
+        SnoopyPreferences.save(selectionMemory: memory, file: file)
+        XCTAssertEqual(SnoopyPreferences.selectionMemory(file: file)?.lastSelectedID(in: "idleScenes"), "IS3")
+        // A damaged file starts over instead of failing.
+        try Data("{".utf8).write(to: file)
+        XCTAssertNil(SnoopyPreferences.selectionMemory(file: file))
+    }
+
     func testStillSlotsFollowTheWallClock() {
         let date = Date(timeIntervalSince1970: 1_800_000_123)
         let slot = StillScenePlanner.slot(at: date)

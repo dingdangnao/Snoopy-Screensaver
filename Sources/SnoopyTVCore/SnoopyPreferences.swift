@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 public enum SnoopyWeatherProvider: String, Codable, CaseIterable, Sendable {
     case openMeteo, caiyun, qweather, openWeather
@@ -150,11 +151,28 @@ public enum SnoopyPreferences {
     public static let unifiedDisplaysEnabledKey = "SnoopyUnifiedDisplaysEnabled"
     public static let refreshHourChoices = [1, 3, 5, 8, 12]
 
-    /// Apple's sandboxed saver host redirects this suite into its own
-    /// container, so `defaults` there never sees what the companion saved.
-    /// Its read-only file access lets settings be read from the actual user's
-    /// domain without modifying it; other hosts read `defaults` directly.
-    static let readsUserDomainFile = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+    /// What `defaults` is in this process.
+    enum SharedDomain {
+        /// The user's own domain, as in the companion.
+        case own
+        /// Apple's sandboxed saver host redirects this suite into its own
+        /// container, so `defaults` there never sees what the companion
+        /// saved. Its read-only file access lets settings be read from the
+        /// actual user's domain without modifying it.
+        case containerCopy
+        /// A sandboxed host entitled to read the suite (the wallpaper
+        /// extension): `defaults` is the user's domain, and a setting is
+        /// there as soon as it is saved, seconds before the file has it.
+        /// Writes are refused.
+        case readOnly
+    }
+    static let sharedDomain: SharedDomain = {
+        guard ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil else { return .own }
+        let entitlement = "com.apple.security.temporary-exception.shared-preference.read-only" as CFString
+        let suites = SecTaskCreateFromSelf(nil).flatMap { SecTaskCopyValueForEntitlement($0, entitlement, nil) } as? [String]
+        return suites?.contains(suiteName) == true ? .readOnly : .containerCopy
+    }()
+    static var readsUserDomainFile: Bool { sharedDomain == .containerCopy }
     private static var userDomainCache: (signature: String, values: [String: Any])?
 
     static func userDomainValues(at url: URL) -> [String: Any]? {
@@ -183,6 +201,32 @@ public enum SnoopyPreferences {
         }
         return defaults.object(forKey: key)
     }
+    /// A host that may not write the shared settings keeps what it played
+    /// in its own container.
+    static let selectionMemoryFile: URL? = sharedDomain == .readOnly
+        ? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Snoopy/SelectionMemory.json")
+        : nil
+
+    /// The scenes played recently, which the next choices avoid. A host with
+    /// a file of its own starts from what the other hosts played.
+    public static func selectionMemory() -> SelectionMemory? { selectionMemory(file: selectionMemoryFile) }
+    public static func save(selectionMemory: SelectionMemory) { save(selectionMemory: selectionMemory, file: selectionMemoryFile) }
+
+    static func selectionMemory(file: URL?) -> SelectionMemory? {
+        let data = file.flatMap { try? Data(contentsOf: $0) } ?? defaults.data(forKey: selectionMemoryKey)
+        return data.flatMap { try? JSONDecoder().decode(SelectionMemory.self, from: $0) }
+    }
+    static func save(selectionMemory: SelectionMemory, file: URL?) {
+        guard let data = try? JSONEncoder().encode(selectionMemory) else { return }
+        guard let file else {
+            defaults.set(data, forKey: selectionMemoryKey)
+            return
+        }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+    }
+
     private static func storedBool(_ key: String) -> Bool {
         let value = storedValue(forKey: key)
         if let string = value as? String { return (string as NSString).boolValue }
@@ -225,6 +269,42 @@ public enum SnoopyPreferences {
         get { storedBool("SnoopyWallpaperSoundEnabled") }
         set { defaults.set(newValue, forKey: "SnoopyWallpaperSoundEnabled") }
     }
+    /// macOS 26 and later can show Snoopy as the system wallpaper: one
+    /// playback for the desktop, the lock screen and the screen saver.
+    /// macOS 26 or later, with the wallpaper extension installed in Snoopy.app.
+    public static var systemWallpaperAvailable: Bool {
+        ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0))
+            && wallpaperExtensionInstalled
+    }
+    /// A build without the macOS 26 SDK has no extension. This process's own
+    /// app (the installed one, or the helper inside the saver) counts, and
+    /// the installed app for the saver's settings.
+    static let wallpaperExtensionInstalled: Bool = {
+        if ProcessInfo.processInfo.environment["SNOOPY_ASSUME_WALLPAPER_EXTENSION"] == "1" { return true }
+        let extensionPath = "Contents/Extensions/SnoopyWallpaper.appex/Contents/Info.plist"
+        let main = Bundle.main.bundleURL
+        if main.pathExtension == "appex" { return true }
+        let apps = [main, URL(fileURLWithPath: "/Applications/Snoopy.app"),
+                    AssetPackSupport.userHomeURL.appendingPathComponent("Applications/Snoopy.app")]
+        return apps.contains { FileManager.default.fileExists(atPath: $0.appendingPathComponent(extensionPath).path) }
+    }()
+    /// The system wallpaper instead of the screen saver and the app's own
+    /// desktop windows. Snoopy is chosen in System Settings; this only says
+    /// which way the user wants.
+    public static var usesSystemWallpaper: Bool {
+        get { systemWallpaperAvailable && storedBool("SnoopyUsesSystemWallpaper") }
+        set { defaults.set(newValue, forKey: "SnoopyUsesSystemWallpaper") }
+    }
+    /// New installations on macOS 26 and later start with the system
+    /// wallpaper; earlier ones keep the screen saver until the user changes
+    /// it. Run once at launch, before anything else saves a preference.
+    public static func chooseInitialWallpaperMode() {
+        guard storedValue(forKey: "SnoopyUsesSystemWallpaper") == nil else { return }
+        let earlier = defaults.persistentDomain(forName: suiteName)?.keys.contains { $0.hasPrefix("Snoopy") } ?? false
+        defaults.set(systemWallpaperAvailable && !earlier, forKey: "SnoopyUsesSystemWallpaper")
+    }
+    /// Whether the app's own desktop windows play.
+    public static var desktopWindowsEnabled: Bool { wallpaperEnabled && !usesSystemWallpaper }
     /// On battery (or in Low Power Mode) the wallpaper shows still scenes
     /// that change now and then instead of animation. On by default.
     public static var wallpaperPowerSavingOnBattery: Bool {
@@ -385,5 +465,67 @@ public enum SnoopyPreferences {
             // Older sandboxed hosts can still retain a cache in their suite.
             defaults.set(data, forKey: legacyKey)
         }
+    }
+}
+
+/// Reads WallpaperAgent's private store (Index.plist) to tell what each
+/// display shows. Choices are kept for all Spaces and displays, per display,
+/// and per Space (its Default and its displays); displays that are no longer
+/// connected keep their entries. A section holds a "Desktop" and an "Idle"
+/// (screen saver) slot, or, with the screen saver set to Automatic, one
+/// "Linked" slot for both.
+public enum SystemWallpaperStore {
+    public struct Slots {
+        /// For each display, the desktop slot set or used last.
+        public var desktop: [[String: Any]] = []
+        /// For each display, the screen saver slot set or used last.
+        public var idle: [[String: Any]] = []
+    }
+
+    /// The slots in use on `displays` (display UUIDs). The section that
+    /// applies is not recorded, so the slot set or used most recently counts.
+    public static func activeSlots(store: [String: Any], displays: [String]) -> Slots {
+        let wanted = Set(displays.map { $0.uppercased() })
+        func sections(_ value: Any?) -> [String: [String: Any]] {
+            (value as? [String: Any])?.compactMapValues { $0 as? [String: Any] } ?? [:]
+        }
+        var result = Slots()
+        for display in wanted {
+            // From the most general to the most specific; a tie goes to the
+            // more specific one.
+            var candidates: [[String: Any]] = []
+            if let all = store["AllSpacesAndDisplays"] as? [String: Any] { candidates.append(all) }
+            candidates += sections(store["Displays"]).filter { $0.key.uppercased() == display }.map(\.value)
+            for space in sections(store["Spaces"]).values {
+                if let defaults = space["Default"] as? [String: Any] { candidates.append(defaults) }
+                candidates += sections(space["Displays"]).filter { $0.key.uppercased() == display }.map(\.value)
+            }
+            var desktop: ([String: Any], Date)?
+            var idle: ([String: Any], Date)?
+            for section in candidates {
+                let linked = section["Type"] as? String == "linked"
+                    || (section["Type"] == nil && section["Linked"] != nil)
+                let slots = linked ? (section["Linked"], section["Linked"]) : (section["Desktop"], section["Idle"])
+                if let slot = slots.0 as? [String: Any], newer(slot, than: desktop?.1) { desktop = (slot, date(slot)) }
+                if let slot = slots.1 as? [String: Any], newer(slot, than: idle?.1) { idle = (slot, date(slot)) }
+            }
+            if let desktop { result.desktop.append(desktop.0) }
+            if let idle { result.idle.append(idle.0) }
+        }
+        return result
+    }
+
+    /// The providers chosen in a slot.
+    public static func providers(_ slot: [String: Any]) -> [String] {
+        let choices = (slot["Content"] as? [String: Any])?["Choices"] as? [[String: Any]] ?? []
+        return choices.compactMap { $0["Provider"] as? String }
+    }
+
+    private static func date(_ slot: [String: Any]) -> Date {
+        max(slot["LastSet"] as? Date ?? .distantPast, slot["LastUse"] as? Date ?? .distantPast)
+    }
+    private static func newer(_ slot: [String: Any], than current: Date?) -> Bool {
+        guard let current else { return true }
+        return date(slot) >= current
     }
 }

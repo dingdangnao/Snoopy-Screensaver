@@ -57,7 +57,15 @@ EXECUTABLE="$COMPANION/Contents/MacOS/SnoopyCompanion"
 "$EXECUTABLE" "${PREPARE_ARGS[@]}"
 
 DEST="$HOME/Library/Screen Savers"
-APP_DEST="$HOME/Applications"
+# The app goes to the Applications folder when this user may write there (an
+# administrator), otherwise to the one in the home folder.
+SYSTEM_APPLICATIONS="${SNOOPY_SYSTEM_APPLICATIONS:-/Applications}"
+APPS_IN_HOME="$HOME/Applications"
+if [ -d "$SYSTEM_APPLICATIONS" ] && [ -w "$SYSTEM_APPLICATIONS" ]; then
+  APP_DEST="$SYSTEM_APPLICATIONS"
+else
+  APP_DEST="$APPS_IN_HOME"
+fi
 APP_TARGET="$APP_DEST/Snoopy.app"
 STAMP="$(date +%Y%m%d-%H%M%S)-$$"
 BACKUP="$SUPPORT/Backups/Savers-$STAMP"
@@ -72,6 +80,19 @@ if [ -e "$APP_PREVIOUS" ]; then
     exit 4
   fi
 fi
+# Installing into the Applications folder, an earlier copy in the home folder
+# is moved to the backup with the other old programs. Anything else there of
+# that name is left alone.
+APP_ELSEWHERE=""
+if [ "$APP_DEST" != "$APPS_IN_HOME" ]; then
+  for candidate in "$APPS_IN_HOME/Snoopy.app" "$APPS_IN_HOME/SNOOPY.app"; do
+    [ -d "$candidate" ] || continue
+    if [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$candidate/Contents/Info.plist" 2>/dev/null || true)" = com.dingdangnao.snoopy.companion ]; then
+      APP_ELSEWHERE="$candidate"
+      break
+    fi
+  done
+fi
 mkdir -p "$DEST" "$APP_DEST" "$BACKUP"
 STAGING="$(mktemp -d "$DEST/.Snoopy-install.XXXXXX")"
 STAGED="$STAGING/Snoopy.saver"
@@ -82,11 +103,27 @@ NEW_PATHS=()
 COMMITTED=0
 COMPANION_WAS_RUNNING=0
 OLD_COMPANION="$DEST/Snoopy.saver/Contents/Helpers/SnoopyCompanion.app"
+if [ -n "$APP_ELSEWHERE" ]; then OLD_COMPANION="$APP_ELSEWHERE"; fi
 if [ -d "$APP_PREVIOUS" ]; then OLD_COMPANION="$APP_PREVIOUS"; fi
 REGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+# The login item belongs to the installed app's bundle and follows it when it
+# moves: left alone, it would start the backup of the old version at login.
+# The old app gives it up before it moves and the new app takes it over.
+LOGIN_APP=""
+if [ -d "$APP_PREVIOUS" ]; then LOGIN_APP="$APP_PREVIOUS"; elif [ -n "$APP_ELSEWHERE" ]; then LOGIN_APP="$APP_ELSEWHERE"; fi
+LOGIN_ENABLED=0
+LOGIN_RELEASED=0
+LOGIN_TAKEN=0
+if [ -n "$LOGIN_APP" ] && [ -x "$LOGIN_APP/Contents/MacOS/SnoopyCompanion" ] \
+    && "$LOGIN_APP/Contents/MacOS/SnoopyCompanion" --login-item-status 2>/dev/null | grep -q '"status":"enabled"'; then
+  LOGIN_ENABLED=1
+fi
 cleanup() {
   result=$?
   if [ "$COMMITTED" -eq 0 ]; then
+    if [ "$LOGIN_TAKEN" -eq 1 ]; then
+      "$APP_TARGET/Contents/MacOS/SnoopyCompanion" --set-login-item disabled >/dev/null 2>&1 || true
+    fi
     for installed in ${NEW_PATHS[@]+"${NEW_PATHS[@]}"}; do
       "$REGISTER" -u "$installed" 2>/dev/null || true
       rm -rf "$installed"
@@ -99,6 +136,9 @@ cleanup() {
         "$REGISTER" -f "${MOVED_FROM[$i]}" 2>/dev/null || true
       fi
     done
+    if [ "$LOGIN_RELEASED" -eq 1 ] && [ -x "$LOGIN_APP/Contents/MacOS/SnoopyCompanion" ]; then
+      "$LOGIN_APP/Contents/MacOS/SnoopyCompanion" --set-login-item enabled >/dev/null 2>&1 || true
+    fi
     if [ "$COMPANION_WAS_RUNNING" -eq 1 ] && [ -d "$OLD_COMPANION" ]; then
       /usr/bin/open -g "$OLD_COMPANION" --args --background 2>/dev/null || true
     fi
@@ -154,6 +194,10 @@ if [ "${#COMPANION_PIDS[@]}" -gt 0 ]; then
   fi
 fi
 pkill -x legacyScreenSaver 2>/dev/null || true
+if [ "$LOGIN_ENABLED" -eq 1 ]; then
+  "$LOGIN_APP/Contents/MacOS/SnoopyCompanion" --set-login-item disabled >/dev/null 2>&1 || true
+  LOGIN_RELEASED=1
+fi
 shopt -s nullglob
 for previous in "$DEST"/*.saver; do
   case "$(basename "$previous")" in Snoopy.saver|SNOOPY.saver) ;; *) continue ;; esac
@@ -170,6 +214,14 @@ if [ -d "$APP_PREVIOUS" ]; then
   MOVED_TO+=("$BACKUP/Snoopy.app")
   mv "$APP_PREVIOUS" "$BACKUP/Snoopy.app"
 fi
+if [ -n "$APP_ELSEWHERE" ] && [ -d "$APP_ELSEWHERE" ]; then
+  "$REGISTER" -u "$APP_ELSEWHERE" 2>/dev/null || true
+  saved="$BACKUP/Snoopy.app"
+  if [ -e "$saved" ]; then saved="$BACKUP/Snoopy (home folder).app"; fi
+  MOVED_FROM+=("$APP_ELSEWHERE")
+  MOVED_TO+=("$saved")
+  mv "$APP_ELSEWHERE" "$saved"
+fi
 # Another copy of this installer cannot enter here while INSTALL_LOCK is held.
 # Refuse an unexpected target created externally instead of nesting a .saver.
 if [ -e "$DEST/Snoopy.saver" ] || [ -e "$APP_TARGET" ]; then
@@ -185,6 +237,12 @@ NEW_PATHS+=("$APP_TARGET")
 # application rather than the compatibility helper embedded in the saver.
 "$REGISTER" -f "$APP_TARGET" 2>/dev/null || true
 pkill -x legacyScreenSaver 2>/dev/null || true
+if [ "$LOGIN_ENABLED" -eq 1 ]; then
+  LOGIN_TAKEN=1
+  if ! "$APP_TARGET/Contents/MacOS/SnoopyCompanion" --set-login-item enabled >/dev/null 2>&1; then
+    echo '未能恢复开机启动，请在 Snoopy 设置中重新打开。' >&2
+  fi
+fi
 /usr/bin/open "$APP_TARGET"
 COMMITTED=1
 

@@ -34,6 +34,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if !smokeMode { SnoopyPreferences.chooseInitialWallpaperMode() }
         NSApp.setActivationPolicy(.accessory)
         installApplicationMenu()
         automaticLaunch = automaticLaunch
@@ -54,6 +55,8 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updater.onIdle = { [weak self] in self?.exitIfUnused() }
         updater.start()
         weather.start()
+        followSystemWallpaper()
+        watchSystemWallpaper()
         applyPreferences(refreshUsage: false)
         processCommands()
         weather.refresh(force: false, interactiveLocation: false)
@@ -129,7 +132,12 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func processCommands() {
         var quitForUpdate = false
-        for command in SnoopyCompanionBridge.takeCommands() {
+        let commands = SnoopyCompanionBridge.takeCommands()
+        if commands.contains("uninstall") || commands.contains("uninstallWithAssetPack") {
+            uninstall(removingAssetPack: commands.contains("uninstallWithAssetPack"))
+            return
+        }
+        for command in commands {
             switch command {
             case "quit", "quitForUpdate": quitForUpdate = true
             case "openLoginItemSettings": LoginItemManager.openSettings()
@@ -153,7 +161,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case "stopWallpaper":
                 SnoopyPreferences.wallpaperEnabled = false
                 applyPreferences()
-            case "nextScene": wallpaper.advanceToNextScene()
+            case "nextScene": advanceScene()
             case "usageChanged": updateUsage()
             case "diagnostics": break
             default: break
@@ -164,6 +172,49 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         writeDiagnostics()
         if quitForUpdate { NSApp.terminate(nil); return }
         exitIfUnused()
+    }
+
+    /// Settings confirmed the uninstall. Nothing of Snoopy keeps running or
+    /// writing; the app exits without the usual bookkeeping.
+    private func uninstall(removingAssetPack: Bool) {
+        let systemWallpaper = SnoopyPreferences.systemWallpaperAvailable ? SnoopySystemWallpaper.selection : nil
+        maintenanceTimer?.invalidate(); maintenanceTimer = nil
+        storeWatcher?.cancel(); storeWatcher = nil
+        storeChange?.cancel(); storeChange = nil
+        updater.stop()
+        if let commandObserver { DistributedNotificationCenter.default().removeObserver(commandObserver); self.commandObserver = nil }
+        weather.onUpdate = nil
+        wallpaper.onChange = nil
+        weather.stop()
+        wallpaper.stop()
+        configurationView?.stopAnimation()
+        configurationWindow?.orderOut(nil)
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem); self.statusItem = nil }
+
+        try? LoginItemManager.setEnabled(false)
+        WeatherCredentialStore.deleteAll()
+        let uninstaller = SnoopyUninstaller.current(removingAssetPack: removingAssetPack)
+        let outcome = uninstaller.perform()
+
+        let alert = NSAlert()
+        alert.messageText = outcome.failed.isEmpty ? L("Snoopy 已卸载") : L("Snoopy 未能完全卸载")
+        var lines = [removingAssetPack ? L("Snoopy 和素材包已移到废纸篓。") : L("Snoopy 已移到废纸篓。")]
+        if !removingAssetPack, FileManager.default.fileExists(atPath: uninstaller.assetPack.path) {
+            lines.append(String(format: L("素材包保留在 %@。"), uninstaller.assetPack.path))
+        }
+        if systemWallpaper?.any == true {
+            lines.append(L("若桌面或屏保仍是 Snoopy，请在系统设置中另选。"))
+        }
+        if !outcome.failed.isEmpty {
+            lines.append(L("以下项目请手动删除：") + "\n" + outcome.failed.map(\.path).joined(separator: "\n"))
+        }
+        alert.informativeText = lines.joined(separator: "\n\n")
+        alert.addButton(withTitle: L("好"))
+        NSApp.setActivationPolicy(.accessory)
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+        uninstaller.removeLeftovers()
+        exit(0)
     }
 
     private func applyPreferences(refreshUsage: Bool = true) {
@@ -183,8 +234,13 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSStatusBar.system.removeStatusItem(item)
             statusItem = nil
         }
-        if wallpaper.enabled != SnoopyPreferences.wallpaperEnabled {
-            wallpaper.setEnabled(SnoopyPreferences.wallpaperEnabled)
+        // With the system wallpaper the app's own desktop windows stay off,
+        // also while the classic way is chosen and System Settings still
+        // shows the extension on the desktop.
+        let desktopWindows = SnoopyPreferences.desktopWindowsEnabled
+            && !(SnoopyPreferences.systemWallpaperAvailable && SnoopySystemWallpaper.selection.desktop)
+        if wallpaper.enabled != desktopWindows {
+            wallpaper.setEnabled(desktopWindows)
         } else {
             wallpaper.preferencesChanged()
         }
@@ -197,11 +253,14 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let usages = SnoopyCompanionBridge.activeUsage()
         wallpaper.setScreenSaverActive(usages.contains { $0.kind == "screensaver" })
         // The menu presents weather even when no animation is playing. A
-        // hidden desktop also remains an enabled weather consumer.
-        let inUse = SnoopyPreferences.menuBarIconVisible || wallpaper.enabled
+        // hidden desktop also remains an enabled weather consumer, and so
+        // does the system wallpaper while it shows Snoopy.
+        let systemWallpaper = SnoopySystemWallpaper.isSelected
+        let inUse = SnoopyPreferences.menuBarIconVisible || wallpaper.enabled || systemWallpaper
             || !usages.isEmpty || configurationWindow?.isVisible == true
         weather.setUsageActive(inUse, refreshIfActivated: refreshWhenUsageActivates)
-        let needsLivenessCheck = !usages.isEmpty || configurationWindow?.isVisible == true
+        // Checked every minute, so choosing another wallpaper lets the app exit.
+        let needsLivenessCheck = !usages.isEmpty || configurationWindow?.isVisible == true || systemWallpaper
         if needsLivenessCheck && maintenanceTimer == nil {
             let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updateUsage(); self?.exitIfUnused() }
@@ -291,12 +350,15 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        let toggle = NSMenuItem(title: wallpaper.enabled ? L("停止 Snoopy 壁纸") : L("开始 Snoopy 壁纸"), action: #selector(toggleWallpaper(_:)), keyEquivalent: "")
-        toggle.target = self
-        menu.addItem(toggle)
+        // The system wallpaper is switched on and off in System Settings.
+        if !SnoopyPreferences.usesSystemWallpaper {
+            let toggle = NSMenuItem(title: wallpaper.enabled ? L("停止 Snoopy 壁纸") : L("开始 Snoopy 壁纸"), action: #selector(toggleWallpaper(_:)), keyEquivalent: "")
+            toggle.target = self
+            menu.addItem(toggle)
+        }
         let nextScene = NSMenuItem(title: L("下一个场景"), action: #selector(advanceWallpaperScene(_:)), keyEquivalent: "")
         nextScene.target = self
-        nextScene.isEnabled = wallpaper.hasRunningPlayback
+        nextScene.isEnabled = wallpaper.hasRunningPlayback || SnoopySystemWallpaper.isSelected
         menu.addItem(nextScene)
         if let error = wallpaper.errorTitle {
             let item = NSMenuItem(title: error, action: nil, keyEquivalent: "")
@@ -386,7 +448,76 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         exitIfUnused()
     }
 
-    @objc private func advanceWallpaperScene(_ sender: Any?) { wallpaper.advanceToNextScene() }
+    @objc private func advanceWallpaperScene(_ sender: Any?) { advanceScene() }
+
+    // MARK: The system wallpaper
+
+    private var storeWatcher: DispatchSourceFileSystemObject?
+    private var storeChange: DispatchWorkItem?
+
+    /// System Settings replaces the store file when the user picks a
+    /// wallpaper or screen saver; its folder changes then.
+    private func watchSystemWallpaper() {
+        guard SnoopyPreferences.systemWallpaperAvailable, storeWatcher == nil else { return }
+        let descriptor = open(SnoopySystemWallpaper.storeURL.deletingLastPathComponent().path, O_EVTONLY)
+        guard descriptor >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: descriptor, eventMask: [.write, .rename, .delete], queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.storeChange?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated { self?.followSystemWallpaper() }
+                }
+                self.storeChange = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+            }
+        }
+        source.setCancelHandler { close(descriptor) }
+        source.resume()
+        storeWatcher = source
+    }
+
+    /// Choosing Snoopy in System Settings, or another wallpaper and screen
+    /// saver there, switches the playback setting to match. Only a change
+    /// counts: a new installation keeps its setting until Snoopy is chosen.
+    private var lastSystemWallpaperSelection: SnoopySystemWallpaper.Selection?
+    /// The mode follows what System Settings shows on the desktop: choosing
+    /// Snoopy there switches to the system wallpaper, choosing another
+    /// wallpaper back to the classic way. A screen-saver-only choice changes
+    /// nothing.
+    private func followSystemWallpaper() {
+        guard SnoopyPreferences.systemWallpaperAvailable else { return }
+        let selection = SnoopySystemWallpaper.selection
+        guard selection != lastSystemWallpaperSelection else { return }
+        lastSystemWallpaperSelection = selection
+        let shown = selection.desktop
+        let seenKey = "SnoopySystemWallpaperOnDesktop"
+        let seen = SnoopyPreferences.defaults.object(forKey: seenKey) as? Bool
+        if seen != shown {
+            SnoopyPreferences.defaults.set(shown, forKey: seenKey)
+            // Unknown before, only a Snoopy desktop is news.
+            if (seen != nil || shown), SnoopyPreferences.usesSystemWallpaper != shown {
+                SnoopyPreferences.usesSystemWallpaper = shown
+                // Another wallpaper was just chosen; the app's own desktop
+                // must not cover it.
+                if !shown { SnoopyPreferences.wallpaperEnabled = false }
+            }
+            SnoopyPreferences.defaults.synchronize()
+        }
+        applyPreferences(refreshUsage: false)
+        // An open settings window shows what the system shows.
+        DistributedNotificationCenter.default().postNotificationName(
+            SnoopyCompanionBridge.stateNotification, object: nil, userInfo: nil, deliverImmediately: true)
+    }
+
+    /// Snoopy's own desktop windows, and the system wallpaper when it shows
+    /// Snoopy's wallpaper extension.
+    private func advanceScene() {
+        wallpaper.advanceToNextScene()
+        if SnoopySystemWallpaper.isSelected { SnoopyCompanionBridge.postNextScene() }
+    }
 
     @objc private func checkForUpdates(_ sender: Any?) { updater.checkForUpdates() }
 
@@ -414,6 +545,9 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if panel.isMiniaturized { panel.deminiaturize(nil) }
             panel.center()
             panel.makeKeyAndOrderFront(nil)
+            // Opening gives the first control keyboard focus, and its focus
+            // ring looks like a lasting hover; Tab still reaches every control.
+            panel.makeFirstResponder(nil)
             NSApp.activate(ignoringOtherApps: true)
             updateUsage()
             writeDiagnostics()
@@ -429,7 +563,9 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func exitIfUnused() {
         guard !smokeMode, !weather.isRefreshing, !updater.isActive, !SnoopyPreferences.menuBarIconVisible, !wallpaper.enabled,
-              configurationWindow?.isVisible != true, SnoopyCompanionBridge.activeUsage().isEmpty else {
+              configurationWindow?.isVisible != true, SnoopyCompanionBridge.activeUsage().isEmpty,
+              // The system wallpaper's scenes follow the weather this app fetches.
+              !SnoopySystemWallpaper.isSelected else {
             idleExitScheduled = false
             NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(exitAfterGrace), object: nil)
             return
@@ -443,7 +579,8 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func exitAfterGrace() {
         idleExitScheduled = false
         guard !weather.isRefreshing, !updater.isActive, !SnoopyPreferences.menuBarIconVisible, !wallpaper.enabled,
-              configurationWindow?.isVisible != true, SnoopyCompanionBridge.activeUsage().isEmpty else { return }
+              configurationWindow?.isVisible != true, SnoopyCompanionBridge.activeUsage().isEmpty,
+              !SnoopySystemWallpaper.isSelected else { return }
         NSApp.terminate(nil)
     }
 

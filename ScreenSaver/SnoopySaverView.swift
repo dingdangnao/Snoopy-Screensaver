@@ -245,7 +245,17 @@ final class SnoopySaverView: ScreenSaverView {
 
     private static let displaySyncNotification = Notification.Name("com.dingdangnao.snoopy.display-playback")
     private static let screenSaverWillStopNotification = Notification.Name("com.apple.screensaver.willstop")
+    private static let screenSaverDidStartNotification = Notification.Name("com.apple.screensaver.didstart")
+    private static let screenLockedNotification = Notification.Name("com.apple.screenIsLocked")
+    private static let screenUnlockedNotification = Notification.Name("com.apple.screenIsUnlocked")
     private var screenSaverStopObserver: NSObjectProtocol?
+    /// Set while WallpaperAgent shows this saver as the desktop picture. The
+    /// same view then also serves the screen saver and the lock screen, so it
+    /// keeps playing when the saver is dismissed.
+    private var hostedAsDesktop = false
+    private var systemSaverActive = false
+    private var screenLocked = false
+    private var presentationObservers: [NSObjectProtocol] = []
     private var animationGeneration: UInt64 = 0
     private var displayCoordinator: SharedDisplayCoordinator?
     private var displaySyncTimer: Timer?
@@ -276,7 +286,7 @@ final class SnoopySaverView: ScreenSaverView {
     /// leader keeps playing and they join at its next decision, so connecting
     /// or waking a display never changes what the others show.
     private static let displaySessionJoinWindow: TimeInterval = 5
-    private var usesUnifiedDisplays: Bool { !isPreview && SnoopyPreferences.unifiedDisplaysEnabled }
+    var usesUnifiedDisplays: Bool { !isPreview && SnoopyPreferences.unifiedDisplaysEnabled }
     private var isDisplayFollower: Bool { displayCoordinator != nil && displayCoordinator?.isLeader == false }
     private var decisionUptime: TimeInterval { synchronizedDecisionUptime ?? ProcessInfo.processInfo.systemUptime }
 
@@ -477,7 +487,9 @@ final class SnoopySaverView: ScreenSaverView {
         // Only the screen saver fades in from black. The desktop wallpaper
         // resumes behind the saver or lock screen, so its first frame
         // appears directly instead of fading in from black after unlock.
-        guard isPreview || !SnoopyCompanionBridge.isCompanion else { return }
+        // The wallpaper extension is one playback for the desktop, lock
+        // screen and saver; leaving still scenes there must not go black.
+        guard isPreview || (!SnoopyCompanionBridge.isCompanion && !Self.hostedByWallpaperExtension) else { return }
         let fade = NSView(frame: bounds)
         fade.autoresizingMask = [.width, .height]
         fade.wantsLayer = true
@@ -530,13 +542,25 @@ final class SnoopySaverView: ScreenSaverView {
     /// shortly after. Previews and the companion's desktop views are not part of it.
     private func observeScreenSaverStop() {
         guard !isPreview, !SnoopyCompanionBridge.isCompanion, screenSaverStopObserver == nil else { return }
+        refreshDesktopHosting()
+        observePresentation()
         screenSaverStopObserver = DistributedNotificationCenter.default().addObserver(
             forName: Self.screenSaverWillStopNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            guard let generation = self?.animationGeneration else { return }
+            guard let self else { return }
+            self.refreshDesktopHosting()
+            if self.hostedAsDesktop {
+                // The desktop goes on behind the dismissed saver; only its sound
+                // setting changes.
+                guard self.hostPresentationMode == nil else { return }
+                self.systemSaverActive = false
+                self.refreshSoundOutput()
+                return
+            }
+            let generation = self.animationGeneration
             // The picture may linger for the dismissal fade; sound may not.
-            self?.soundSuppressed = true
-            self?.refreshSoundOutput()
+            self.soundSuppressed = true
+            self.refreshSoundOutput()
             // Let the system's dismissal fade finish over the current frame.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self, !self.isStopping, self.animationGeneration == generation else { return }
@@ -544,6 +568,65 @@ final class SnoopySaverView: ScreenSaverView {
                 self.stopAnimation()
             }
         }
+    }
+
+    /// Set by the wallpaper extension, whose views are always the desktop
+    /// picture and also serve the lock screen and the screen saver.
+    static var hostedByWallpaperExtension = false
+
+    /// Set by the wallpaper extension from WallpaperAgent's presentation
+    /// mode: "default" (desktop), "locked" or "idle" (screen saver). Once
+    /// set, it decides what is showing instead of the system notifications,
+    /// which can arrive after the change.
+    /// The display a host that draws without a window on screen shows.
+    var hostDisplayID: CGDirectDisplayID?
+    @objc var hostPresentationMode: String? {
+        didSet {
+            guard hostPresentationMode != oldValue, let mode = hostPresentationMode else { return }
+            systemSaverActive = mode == "idle"
+            screenLocked = mode == "locked"
+            refreshSoundOutput()
+        }
+    }
+
+    private func refreshDesktopHosting() {
+        let hosted = !isPreview && !SnoopyCompanionBridge.isCompanion
+            && (Self.hostedByWallpaperExtension
+                || SystemDesktopHosting.showsAsDesktop(module: Bundle(for: SnoopySaverView.self).bundleURL))
+        guard hosted != hostedAsDesktop else { return }
+        hostedAsDesktop = hosted
+        NSLog("SnoopyTVScreenSaver: %@", hosted ? "shown as the desktop picture" : "shown as the screen saver only")
+    }
+
+    /// The desktop, the screen saver and the lock screen share the view while
+    /// it is the desktop picture; the sound setting follows what is showing.
+    private func observePresentation() {
+        guard presentationObservers.isEmpty else { return }
+        if hostPresentationMode == nil { screenLocked = SystemDesktopHosting.screenIsLocked }
+        let center = DistributedNotificationCenter.default()
+        let updates: [(Notification.Name, (SnoopySaverView) -> Void)] = [
+            (Self.screenSaverDidStartNotification, { $0.systemSaverActive = true }),
+            (Self.screenLockedNotification, { $0.screenLocked = true }),
+            (Self.screenUnlockedNotification, { $0.screenLocked = false; $0.systemSaverActive = false }),
+        ]
+        for (name, update) in updates {
+            presentationObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.hostPresentationMode == nil else { return }
+                update(self)
+                if self.hostedAsDesktop { self.refreshSoundOutput() }
+            })
+        }
+    }
+
+    private func stopObservingPresentation() {
+        presentationObservers.forEach(DistributedNotificationCenter.default().removeObserver)
+        presentationObservers.removeAll()
+    }
+
+    /// Desktop sound follows the wallpaper setting, as the companion's
+    /// desktop does; the screen saver and the lock screen follow the saver's.
+    private var showsDesktopOnly: Bool {
+        SnoopyCompanionBridge.isCompanion || (hostedAsDesktop && !systemSaverActive && !screenLocked)
     }
 
     private func beginAvailablePlayback() {
@@ -958,6 +1041,9 @@ final class SnoopySaverView: ScreenSaverView {
 
     /// The main display (the one with the menu bar) leads Unified Displays.
     private var isOnMainDisplay: Bool {
+        // The wallpaper extension's window is never on a screen; its host
+        // names the display.
+        if let hostDisplayID { return hostDisplayID == CGMainDisplayID() }
         guard let number = window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
         else { return true }
         return number.uint32Value == CGMainDisplayID()
@@ -1197,6 +1283,7 @@ final class SnoopySaverView: ScreenSaverView {
         endStillMode()
         if let screenSaverStopObserver { DistributedNotificationCenter.default().removeObserver(screenSaverStopObserver) }
         screenSaverStopObserver = nil
+        stopObservingPresentation()
         missingAssetsTimer?.invalidate()
         missingAssetsTimer = nil
         stopDisplaySynchronization()
@@ -1220,6 +1307,7 @@ final class SnoopySaverView: ScreenSaverView {
         displaySyncTimer?.invalidate()
         if let displaySyncObserver { DistributedNotificationCenter.default().removeObserver(displaySyncObserver) }
         if let screenSaverStopObserver { DistributedNotificationCenter.default().removeObserver(screenSaverStopObserver) }
+        presentationObservers.forEach(DistributedNotificationCenter.default().removeObserver)
         displayCoordinator?.stop()
         frameTickGate.stop()
         ambientAudio.stop(fadeDuration: 0)
@@ -3068,16 +3156,15 @@ final class SnoopySaverView: ScreenSaverView {
         if !variants.isEmpty { spriteAudioByMediaURL[mediaURL] = variants }
     }
 
-    /// Only one surface of a process is heard: a preview thumbnail never
-    /// is, and of several displays showing the same or different scenes the
-    /// first to start owns the output until it stops. Hosts have reported
-    /// `isPreview` wrongly in both directions, so size decides as well.
+    /// Only one surface of a process is heard: previews in System Settings
+    /// never are, and of several displays showing the same or different
+    /// scenes the first to start owns the output until it stops.
     private var emitsSound: Bool {
-        guard bounds.width >= 400, !isPreview || bounds.width >= 800, !isStopping, !stillMode, !soundSuppressed,
+        guard bounds.width >= 400, !isSilentPreview, !isStopping, !stillMode, !soundSuppressed,
               !hostSuppressesSound,
               spriteAudio?.isEmpty == false || ambientBeds?.isEmpty == false,
               ProcessInfo.processInfo.environment["SNOOPY_DISABLE_SOUND"] != "1" else { return false }
-        let enabled = (SnoopyCompanionBridge.isCompanion
+        let enabled = (showsDesktopOnly
             ? SnoopyPreferences.wallpaperSoundEnabled : SnoopyPreferences.soundEnabled)
             && SnoopyPreferences.soundAllowed(displayCount: NSScreen.screens.count)
         guard enabled else {
@@ -3085,6 +3172,16 @@ final class SnoopySaverView: ScreenSaverView {
             return false
         }
         return SnoopyAudioFocus.claim(self)
+    }
+
+    /// WallpaperAgent tells previews apart reliably. The legacy host has
+    /// reported `isPreview` for a saver filling its display, so there a
+    /// preview is also smaller than the display.
+    private var isSilentPreview: Bool {
+        guard isPreview else { return false }
+        if Self.hostedByWallpaperExtension { return true }
+        guard let screen = window?.screen else { return true }
+        return bounds.width < screen.frame.width - 1 || bounds.height < screen.frame.height - 1
     }
 
     private var soundVolume: Float { emitsSound ? Float(SnoopyPreferences.soundVolume) : 0 }
@@ -3691,7 +3788,16 @@ final class SnoopySaverView: ScreenSaverView {
                 }
             }
         }
-        addSubview(host)
+        // Apple's planes run, back to front: background effect, background
+        // visitor, background character, centerpiece (the idle scene), then
+        // the foreground ones. A background visitor such as Charlie Brown
+        // with his kite passes behind the doghouse, not between it and Snoopy.
+        if visitor.isBackgroundPlane, let centerpiece = backgroundVideoHostView ?? backgroundImageView,
+           centerpiece.superview === self {
+            addSubview(host, positioned: .below, relativeTo: centerpiece)
+        } else {
+            addSubview(host)
+        }
         visitorPlayer = queue
         visitorLayer = videoLayer
         visitorHostView = host
@@ -4695,15 +4801,12 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func loadSelectionMemory() {
-        guard let data = SnoopyPreferences.defaults.data(forKey: SnoopyPreferences.selectionMemoryKey),
-              let decoded = try? JSONDecoder().decode(SelectionMemory.self, from: data) else { return }
-        memory = decoded
+        if let saved = SnoopyPreferences.selectionMemory() { memory = saved }
     }
 
     private func saveSelectionMemory() {
         guard !isDisplayFollower else { return }
-        guard let data = try? JSONEncoder().encode(memory) else { return }
-        SnoopyPreferences.defaults.set(data, forKey: SnoopyPreferences.selectionMemoryKey)
+        SnoopyPreferences.save(selectionMemory: memory)
     }
 
     override func layout() {
@@ -4737,5 +4840,48 @@ final class SnoopySaverView: ScreenSaverView {
             visitorPlaceholderLayer?.frame = host.bounds
         }
         transitionHostView?.frame = bounds
+    }
+}
+
+/// Since macOS 26 WallpaperAgent draws the desktop picture, and a screen saver
+/// chosen for the desktop slot of its store plays there, behind the lock
+/// screen and as the screen saver, in one view. The store is private and
+/// read only to tell that case apart.
+enum SystemDesktopHosting {
+    static let storeURL = AssetPackSupport.userHomeURL
+        .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store/Index.plist")
+    static let screenSaverProvider = "com.apple.wallpaper.choice.screen-saver"
+
+    static var screenIsLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
+    }
+
+    static func showsAsDesktop(module: URL, storeURL: URL = storeURL) -> Bool {
+        guard let data = try? Data(contentsOf: storeURL),
+              let store = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return false }
+        let module = canonicalPath(module)
+        // Only what the connected displays show now; a linked section uses
+        // one choice for the desktop and the saver.
+        return SystemWallpaperStore.activeSlots(store: store, displays: SnoopySystemWallpaper.connectedDisplayUUIDs)
+            .desktop.contains { slot($0, shows: module) }
+    }
+
+    private static func canonicalPath(_ url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    private static func slot(_ slot: Any, shows module: String) -> Bool {
+        guard let content = (slot as? [String: Any])?["Content"] as? [String: Any],
+              let choices = content["Choices"] as? [[String: Any]] else { return false }
+        return choices.contains { choice in
+            guard choice["Provider"] as? String == screenSaverProvider,
+                  let data = choice["Configuration"] as? Data,
+                  let configuration = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let relative = (configuration["module"] as? [String: Any])?["relative"] as? String,
+                  let url = URL(string: relative), url.isFileURL else { return false }
+            return canonicalPath(url) == module
+        }
     }
 }

@@ -37,6 +37,62 @@
 "屏保声音" = "Saver Sound";
 /* Checkbox. Shares one row with the previous checkbox and the volume slider: keep it short */
 "动态桌面声音" = "Wallpaper Sound";
+/* Settings row (macOS 26+): how Snoopy is shown */
+"播放方式" = "Show Snoopy As";
+/* Choice: the screen saver with Snoopy's own live wallpaper */
+"传统方式" = "Classic";
+/* Choice: Snoopy as the system wallpaper for the desktop, lock screen and screen saver */
+"系统壁纸" = "System Wallpaper";
+/* Button: opens the Wallpaper pane of System Settings */
+"打开墙纸设置…" = "Open Wallpaper Settings…";
+/* Settings row: sound while the desktop shows Snoopy */
+"桌面声音" = "Desktop Sound";
+/* Info button beside the playback choice */
+"两种播放方式的区别" = "How the two ways differ";
+/* Info: the classic way, a plus */
+"支持 macOS 14 及以上的所有版本。" = "Works on macOS 14 and later.";
+/* Info: the classic way, a drawback */
+"屏保、锁屏和动态桌面分开播放，切换时画面会重新开始。" = "The screen saver, lock screen and live wallpaper play separately; switching between them starts the picture over.";
+/* Info: the classic way, a drawback */
+"锁屏有时会显示系统默认墙纸。" = "The lock screen sometimes shows the default macOS wallpaper.";
+/* Info: heading for the system wallpaper way */
+"系统壁纸（macOS 26 及以上）" = "System Wallpaper (macOS 26 and later)";
+/* Info: the system wallpaper way, a plus */
+"桌面、锁屏和屏保是同一段连续的播放，切换时画面不中断。" = "The desktop, lock screen and screen saver share one continuous playback, with no break when switching.";
+/* Info: the system wallpaper way, a plus */
+"在系统设置的“墙纸”中选择 Snoopy 来开启或关闭。" = "Turn it on or off by choosing Snoopy in Wallpaper settings.";
+/* Info: the system wallpaper way, a drawback */
+"借助 macOS 尚未公开的墙纸功能实现，今后的系统更新中可能会有变化。" = "Built on a wallpaper feature macOS hasn't made public yet, so it may change in future macOS updates.";
+/* Setup guide: a button that skips the current step */
+"跳过" = "Skip";
+/* Setup guide: which step is showing, then how many there are */
+"第 %d 步，共 %d 步" = "Step %d of %d";
+/* Setup guide: step 1 heading */
+"把 Snoopy 设为墙纸" = "Set Snoopy as Your Wallpaper";
+/* Setup guide: step 1 text */
+"在系统设置的“墙纸”中选择 Snoopy，桌面就会开始播放。" = "Choose Snoopy in Wallpaper settings and your desktop starts playing.";
+/* Setup guide: step 2 heading */
+"把屏幕保护程序设为“自动”" = "Set the Screen Saver to Automatic";
+/* Setup guide: step 2 text */
+"在系统设置的“屏幕保护程序”中选择“自动”，锁屏和屏保会接着桌面上的画面继续播放。" = "Choose Automatic in Screen Saver settings, and the lock screen and screen saver carry on from the desktop.";
+/* Button: opens the Screen Saver pane of System Settings */
+"打开屏幕保护程序设置…" = "Open Screen Saver Settings…";
+/* Setup guide: heading when both steps are done */
+"设置完成" = "All Set";
+/* Setup guide: text when both steps are done */
+"桌面、锁屏和屏保现在是同一段连续的播放。" = "The desktop, lock screen and screen saver now share one continuous playback.";
+/* Setup guide: heading after a step was skipped */
+"稍后也可以设置" = "You Can Finish This Later";
+/* Setup guide: text after a step was skipped */
+"没设置好时，“播放方式”旁会出现提示图标，点它就能继续设置。" = "Until it's set up, an alert icon appears next to Show Snoopy As. Click it to continue.";
+/* Status: the screen saver still needs Automatic */
+"请在系统设置中把屏幕保护程序设为“自动”。" = "In System Settings, set the screen saver to Automatic.";
+/* Status: Snoopy is not chosen yet */
+"请在系统设置中选择 Snoopy 作为墙纸，屏幕保护程序设为“自动”。" = "In System Settings, choose Snoopy as the wallpaper and set the screen saver to Automatic.";
+/* Info: the classic way, a plus */
+"更适合想要自定义墙纸的用户。" = "Better if you want to keep your own wallpaper.";
+/* Info: the system wallpaper way, a requirement */
+"需要在系统设置中把屏幕保护程序设为“自动”。" = "Requires the screen saver to be set to Automatic in System Settings.";
 "使用电池时开启省电模式" = "Power Saving on Battery";
 /* Accessibility label of the volume slider and its speaker icon */
 "音量" = "Volume";
@@ -274,3 +330,18 @@
 "正在验证安装包…" = "Verifying the installer…";
 /* Button: stops the download */
 "取消" = "Cancel";
+
+/* Uninstalling Snoopy from settings */
+"卸载 Snoopy…" = "Uninstall Snoopy…";
+"卸载 Snoopy？" = "Uninstall Snoopy?";
+"卸载" = "Uninstall";
+"Snoopy 已卸载" = "Snoopy has been uninstalled";
+"Snoopy 未能完全卸载" = "Snoopy couldn’t be uninstalled completely";
+"好" = "OK";
+"同时删除素材包" = "Also delete the asset pack";
+"素材包以后也可以手动删除：" = "You can also delete the asset pack yourself later:";
+"Snoopy 已移到废纸篓。" = "Snoopy was moved to the Trash.";
+"Snoopy 和素材包已移到废纸篓。" = "Snoopy and the asset pack were moved to the Trash.";
+"素材包保留在 %@。" = "The asset pack stays in %@.";
+"若桌面或屏保仍是 Snoopy，请在系统设置中另选。" = "If the desktop or screen saver still shows Snoopy, choose another in System Settings.";
+"以下项目请手动删除：" = "Please delete these items yourself:";

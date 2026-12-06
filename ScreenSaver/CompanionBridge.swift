@@ -10,6 +10,15 @@ enum SnoopyCompanionBridge {
     /// Sound or volume changed in settings; playing views apply it at once.
     static let soundSettingsNotification = Notification.Name("com.dingdangnao.snoopy.soundSettingsChanged")
 
+    /// Asks Snoopy wallpapers shown by the system (the wallpaper extension)
+    /// to move on to their next scene.
+    static let nextSceneNotification = Notification.Name("com.dingdangnao.snoopy.wallpaper.nextScene")
+
+    static func postNextScene() {
+        DistributedNotificationCenter.default().postNotificationName(
+            nextSceneNotification, object: nil, userInfo: nil, deliverImmediately: true)
+    }
+
     static func postSoundSettingsChanged() {
         DistributedNotificationCenter.default().postNotificationName(
             soundSettingsNotification, object: nil, userInfo: nil, deliverImmediately: true)
@@ -36,6 +45,7 @@ enum SnoopyCompanionBridge {
         if isCompanion { return Bundle.main.bundleURL }
         let owner = Bundle(for: BridgeBundleMarker.self)
         let candidates = [
+            URL(fileURLWithPath: "/Applications/Snoopy.app"),
             AssetPackSupport.userHomeURL.appendingPathComponent("Applications/Snoopy.app"),
             owner.bundleURL.appendingPathComponent("Contents/Helpers/SnoopyCompanion.app"),
             AssetPackSupport.userHomeURL
@@ -264,3 +274,59 @@ enum SnoopyCompanionBridge {
 }
 
 private final class BridgeBundleMarker: NSObject {}
+
+/// The wallpapers WallpaperAgent (macOS 26+) shows on the desktop, lock
+/// screen and screen saver, as its store records them.
+enum SnoopySystemWallpaper {
+    static let providerPrefix = "com.dingdangnao.snoopy."
+    static var storeURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store/Index.plist")
+    }
+
+    /// The Wallpaper pane of System Settings, where Snoopy is chosen.
+    static func openSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.Wallpaper-Settings.extension") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// The Screen Saver pane, where "Automatic" plays the wallpaper on.
+    static func openScreenSaverSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.ScreenSaver-Settings.extension") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    struct Selection: Equatable {
+        var desktop = false
+        var screenSaver = false
+        var any: Bool { desktop || screenSaver }
+    }
+
+    /// Whether the desktop or the screen saver shows Snoopy.
+    static var isSelected: Bool { selection.any }
+
+    /// What the connected displays show, read from WallpaperAgent's store.
+    static var selection: Selection {
+        guard let data = try? Data(contentsOf: storeURL),
+              let store = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return Selection() }
+        let slots = SystemWallpaperStore.activeSlots(store: store, displays: connectedDisplayUUIDs)
+        func showsSnoopy(_ slot: [String: Any]) -> Bool {
+            SystemWallpaperStore.providers(slot).contains { $0.hasPrefix(providerPrefix) }
+        }
+        return Selection(desktop: slots.desktop.contains(where: showsSnoopy),
+                         screenSaver: slots.idle.contains(where: showsSnoopy))
+    }
+
+    /// The UUIDs the store keys displays by, for every display connected now.
+    static var connectedDisplayUUIDs: [String] {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &displays, &count) == .success else { return [] }
+        return displays.prefix(Int(count)).compactMap { display in
+            guard let uuid = CGDisplayCreateUUIDFromDisplayID(display)?.takeRetainedValue() else { return nil }
+            return CFUUIDCreateString(nil, uuid) as String?
+        }
+    }
+}

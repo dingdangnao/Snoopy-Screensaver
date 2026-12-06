@@ -105,6 +105,30 @@ enum WeatherCredentialStore {
         }
     }
 
+    /// Deletes every key Snoopy saved, for the uninstaller. Asking for the
+    /// items' attributes, not their passwords, shows no Keychain dialog.
+    static func deleteAll() {
+        var accounts = Set(SnoopyWeatherProvider.allCases.flatMap { [account(for: $0), $0.rawValue] })
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: service,
+                                    kSecMatchLimit as String: kSecMatchLimitAll,
+                                    kSecReturnAttributes as String: true]
+        var result: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] {
+            accounts.formUnion(items.compactMap { $0[kSecAttrAccount as String] as? String })
+        }
+        for account in accounts where !account.isEmpty {
+            // Earlier versions could leave duplicates of one account.
+            for _ in 0..<8 {
+                var item: SecKeychainItem?
+                guard SecKeychainFindGenericPassword(nil, UInt32(service.utf8.count), service,
+                                                     UInt32(account.utf8.count), account, nil, nil, &item) == errSecSuccess,
+                      let item, SecKeychainItemDelete(item) == errSecSuccess else { break }
+            }
+        }
+        for provider in SnoopyWeatherProvider.allCases { SnoopyPreferences.defaults.removeObject(forKey: accountKey(provider)) }
+    }
+
     private static func deleteItem(serviceName: String, account: String) throws {
         guard !account.isEmpty else { return }
         // The login Keychain returns invalid-item-reference for SecItemDelete

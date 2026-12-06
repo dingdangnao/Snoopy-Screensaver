@@ -16,9 +16,10 @@ enum SettingsRoutingSmoke {
               let saver = type.init(frame: NSRect(x: 0, y: 0, width: 320, height: 180), isPreview: true),
               saver.hasConfigureSheet else { throw failure("settings entry unavailable") }
         let statusURL = URL(fileURLWithPath: CommandLine.arguments[2])
-        let installedApp = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Snoopy.app")
-        let expectedApp = (Bundle(url: installedApp)?.bundleIdentifier == "com.dingdangnao.snoopy.companion"
-            ? installedApp : bundle.bundleURL.appendingPathComponent("Contents/Helpers/SnoopyCompanion.app")).path
+        let installedApp = [URL(fileURLWithPath: "/Applications/Snoopy.app"),
+                            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Snoopy.app")]
+            .first { Bundle(url: $0)?.bundleIdentifier == "com.dingdangnao.snoopy.companion" }
+        let expectedApp = (installedApp ?? bundle.bundleURL.appendingPathComponent("Contents/Helpers/SnoopyCompanion.app")).path
         let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 220),
                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         host.title = "Snoopy Settings Routing Test"

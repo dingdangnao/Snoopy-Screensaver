@@ -268,6 +268,142 @@ private final class SnoopySettingsRowView: NSView {
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 }
 
+/// Walks through what System Settings needs for the system wallpaper:
+/// Snoopy as the wallpaper, then the screen saver on Automatic. Each step
+/// can be skipped, and one already done is passed over. A step done in
+/// System Settings advances the guide when `refresh()` sees it.
+@MainActor
+private final class SnoopyWallpaperSetupGuide: NSObject {
+    private enum Step { case wallpaper, screenSaver, finished }
+
+    let sheet: NSWindow
+    private var step: Step = .wallpaper
+    private var skipped = false
+    private let icon = NSImageView()
+    private let progress = NSTextField(labelWithString: "")
+    private let heading = NSTextField(labelWithString: "")
+    private let body = NSTextField(wrappingLabelWithString: "")
+    private let skipButton = NSButton(title: L("跳过"), target: nil, action: nil)
+    private let primaryButton = NSButton(title: "", target: nil, action: nil)
+    private let onClose: () -> Void
+
+    init(onClose: @escaping () -> Void) {
+        self.onClose = onClose
+        sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 200),
+                         styleMask: [.titled], backing: .buffered, defer: true)
+        super.init()
+        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 30, weight: .regular)
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        progress.font = .systemFont(ofSize: 11)
+        progress.textColor = .secondaryLabelColor
+        heading.font = .boldSystemFont(ofSize: 14)
+        body.font = .systemFont(ofSize: 12)
+        body.isSelectable = false
+        body.preferredMaxLayoutWidth = 340
+        for button in [skipButton, primaryButton] { button.bezelStyle = .rounded; button.target = self }
+        skipButton.action = #selector(skip(_:))
+        primaryButton.action = #selector(primary(_:))
+        primaryButton.keyEquivalent = "\r"
+        skipButton.keyEquivalent = "\u{1b}"
+        skipButton.identifier = NSUserInterfaceItemIdentifier("settings.wallpaper.guide.skip")
+        primaryButton.identifier = NSUserInterfaceItemIdentifier("settings.wallpaper.guide.primary")
+
+        let text = NSStackView(views: [progress, heading, body])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 6
+        let top = NSStackView(views: [icon, text])
+        top.orientation = .horizontal
+        top.alignment = .top
+        top.spacing = 14
+        let buttons = NSStackView(views: [NSView(), skipButton, primaryButton])
+        buttons.orientation = .horizontal
+        buttons.spacing = 10
+        let content = NSStackView(views: [top, buttons])
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 18
+        content.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 18, right: 20)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        body.widthAnchor.constraint(equalToConstant: 340).isActive = true
+        buttons.widthAnchor.constraint(equalTo: top.widthAnchor).isActive = true
+        sheet.contentView = content
+        sheet.identifier = NSUserInterfaceItemIdentifier("settings.wallpaper.guide")
+    }
+
+    /// Starts at the first step not yet done; false when nothing is left.
+    func begin() -> Bool {
+        step = .wallpaper
+        advancePastDone()
+        guard step != .finished else { return false }
+        present()
+        return true
+    }
+
+    /// Called when what System Settings shows may have changed.
+    func refresh() {
+        guard step != .finished else { return }
+        let before = step
+        advancePastDone()
+        if step != before { present() }
+    }
+
+    private func advancePastDone() {
+        let selection = SnoopySystemWallpaper.selection
+        if step == .wallpaper, selection.desktop { step = .screenSaver }
+        if step == .screenSaver, selection.screenSaver { step = .finished }
+    }
+
+    private func present() {
+        let symbol: String
+        switch step {
+        case .wallpaper:
+            symbol = "photo.on.rectangle"
+            progress.stringValue = String(format: L("第 %d 步，共 %d 步"), 1, 2)
+            heading.stringValue = L("把 Snoopy 设为墙纸")
+            body.stringValue = L("在系统设置的“墙纸”中选择 Snoopy，桌面就会开始播放。")
+            primaryButton.title = L("打开墙纸设置…")
+        case .screenSaver:
+            symbol = "moon.zzz"
+            progress.stringValue = String(format: L("第 %d 步，共 %d 步"), 2, 2)
+            heading.stringValue = L("把屏幕保护程序设为“自动”")
+            body.stringValue = L("在系统设置的“屏幕保护程序”中选择“自动”，锁屏和屏保会接着桌面上的画面继续播放。")
+            primaryButton.title = L("打开屏幕保护程序设置…")
+        case .finished:
+            symbol = skipped ? "info.circle" : "checkmark.circle"
+            progress.stringValue = ""
+            heading.stringValue = skipped ? L("稍后也可以设置") : L("设置完成")
+            body.stringValue = skipped
+                ? L("没设置好时，“播放方式”旁会出现提示图标，点它就能继续设置。")
+                : L("桌面、锁屏和屏保现在是同一段连续的播放。")
+            primaryButton.title = L("完成")
+        }
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        icon.contentTintColor = step == .finished && !skipped ? .systemGreen : .controlAccentColor
+        progress.isHidden = step == .finished
+        skipButton.isHidden = step == .finished
+        sheet.contentView?.layoutSubtreeIfNeeded()
+        if let size = sheet.contentView?.fittingSize { sheet.setContentSize(size) }
+    }
+
+    @objc private func skip(_ sender: Any?) {
+        skipped = true
+        step = step == .wallpaper ? .screenSaver : .finished
+        advancePastDone()
+        present()
+    }
+
+    @objc private func primary(_ sender: Any?) {
+        switch step {
+        case .wallpaper: SnoopySystemWallpaper.openSettings()
+        case .screenSaver: SnoopySystemWallpaper.openScreenSaverSettings()
+        case .finished:
+            sheet.sheetParent?.endSheet(sheet)
+            onClose()
+        }
+    }
+}
+
 @MainActor
 final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private let panel: NSWindow
@@ -298,6 +434,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     private let loginItemSwitch = NSSwitch()
     private let loginSettingsButton = NSButton(title: L("登录项设置…"), target: nil, action: nil)
     private let quitButton = NSButton(title: L("退出 Snoopy"), target: nil, action: nil)
+    private let uninstallButton = NSButton(title: L("卸载 Snoopy…"), target: nil, action: nil)
     private let updateButton = NSButton(title: L("检查更新…"), target: nil, action: nil)
     private let statusLabel = NSTextField(labelWithString: "")
     private let locationLabel = NSTextField(labelWithString: "")
@@ -308,6 +445,17 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     private var keyRow: SnoopySettingsRowView!
     /// Hidden while only one display is connected; the stored choice is kept.
     private var unifiedDisplaysRow: SnoopySettingsRowView!
+    /// macOS 26 and later: the screen saver with the app's own desktop
+    /// windows, or the system wallpaper.
+    private let wallpaperModePopup = NSPopUpButton()
+    /// Shown in the system wallpaper way until Snoopy is the wallpaper
+    /// (red) and the screen saver is Automatic (yellow).
+    private let wallpaperSetupIndicator = NSButton()
+    private let wallpaperModeInfoButton = NSButton()
+    private var wallpaperModeRow: SnoopySettingsRowView!
+    /// What System Settings shows, with the way there.
+    private var dynamicDesktopRow: SnoopySettingsRowView!
+    private var wallpaperSoundRow: SnoopySettingsRowView!
     private var hostRow: NSView!
     private var cityRow: NSView!
     private var rows: [SnoopySettingsRowView] = []
@@ -339,7 +487,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         // Settings is a normal, persistent window. Utility panels disappear
         // on app deactivation and cannot become main windows in previews.
         panel = SnoopyConfigurationWindow(contentRect: NSRect(x: 0, y: 0, width: 568, height: 380),
-                         styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init(); buildInterface(); panel.delegate = self
     }
     deinit {
@@ -490,6 +638,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         project.imagePosition = .imageLeading
         project.imageHugsTitle = true
         project.contentTintColor = .secondaryLabelColor
+        // The window would otherwise give the link keyboard focus first, and
+        // its focus ring looks like a permanent hover.
+        project.refusesFirstResponder = true
+        project.focusRingType = .none
         project.attributedTitle = NSAttributedString(string: " " + Self.repository, attributes: [
             .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor,
         ])
@@ -569,6 +721,25 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         }
         locateButton.target = self; locateButton.action = #selector(locate(_:))
         refreshButton.target = self; refreshButton.action = #selector(refresh(_:))
+        wallpaperModePopup.addItems(withTitles: [L("传统方式"), L("系统壁纸")])
+        wallpaperModePopup.target = self; wallpaperModePopup.action = #selector(changeWallpaperMode(_:))
+        wallpaperModePopup.identifier = NSUserInterfaceItemIdentifier("settings.wallpaper.mode")
+        wallpaperModePopup.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        wallpaperSetupIndicator.isBordered = false
+        wallpaperSetupIndicator.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        wallpaperSetupIndicator.image = NSImage(systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: nil)
+        wallpaperSetupIndicator.identifier = NSUserInterfaceItemIdentifier("settings.wallpaper.setup")
+        wallpaperSetupIndicator.setContentHuggingPriority(.required, for: .horizontal)
+        wallpaperSetupIndicator.target = self; wallpaperSetupIndicator.action = #selector(showWallpaperSetup(_:))
+        wallpaperSetupIndicator.isHidden = true
+        wallpaperModeInfoButton.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: L("两种播放方式的区别"))
+        wallpaperModeInfoButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        wallpaperModeInfoButton.isBordered = false
+        wallpaperModeInfoButton.contentTintColor = .secondaryLabelColor
+        wallpaperModeInfoButton.toolTip = L("两种播放方式的区别")
+        wallpaperModeInfoButton.identifier = NSUserInterfaceItemIdentifier("settings.wallpaper.modeInfo")
+        wallpaperModeInfoButton.setContentHuggingPriority(.required, for: .horizontal)
+        wallpaperModeInfoButton.target = self; wallpaperModeInfoButton.action = #selector(showWallpaperModeInfo(_:))
         loginSettingsButton.target = self; loginSettingsButton.action = #selector(openLoginSettings(_:))
         loginSettingsButton.isHidden = true
         quitButton.target = self; quitButton.action = #selector(quit(_:))
@@ -578,7 +749,9 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.systemRed,
         ])
         doneButton.target = self; doneButton.action = #selector(done(_:)); doneButton.keyEquivalent = "\r"
-        for button in [doneButton, quitButton, refreshButton, locateButton, loginSettingsButton, updateButton] { button.bezelStyle = .rounded }
+        for button in [doneButton, quitButton, refreshButton, locateButton, loginSettingsButton, updateButton] {
+            button.bezelStyle = .rounded
+        }
         for button in [refreshButton, locateButton, loginSettingsButton, updateButton] { button.controlSize = .small }
         for note in [saverSoundNote, wallpaperSoundNote] {
             note.font = .systemFont(ofSize: 11)
@@ -604,12 +777,18 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
             row(L("软件更新"), [updateButton]),
         ])
         unifiedDisplaysRow = row(L("统一显示器"), [unifiedDisplaysSwitch])
+        wallpaperModeRow = row(L("播放方式"), [wallpaperSetupIndicator, wallpaperModePopup, wallpaperModeInfoButton],
+                               controls: [wallpaperModePopup])
+        wallpaperModeRow.isHidden = !SnoopyPreferences.systemWallpaperAvailable
+        dynamicDesktopRow = row(L("动态桌面"), [wallpaperSwitch])
+        wallpaperSoundRow = row(L("动态桌面声音"), detail: wallpaperSoundNote, [wallpaperSoundSwitch])
         displaySection = section(L("显示与声音"), identifier: "settings.display", rows: [
-            row(L("动态桌面"), [wallpaperSwitch]),
+            wallpaperModeRow,
+            dynamicDesktopRow,
             row(L("使用电池时开启省电模式"), [powerSavingSwitch]),
             unifiedDisplaysRow,
             row(L("屏保声音"), detail: saverSoundNote, [soundSwitch]),
-            row(L("动态桌面声音"), detail: wallpaperSoundNote, [wallpaperSoundSwitch]),
+            wallpaperSoundRow,
             row(L("音量"), [speaker("speaker.fill"), volumeSlider, speaker("speaker.wave.3.fill")], controls: [volumeSlider]),
         ])
         let keyView = row(L("API Key"), [keyField]); keyRow = keyView
@@ -638,7 +817,11 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
             assetSpinner.centerYAnchor.constraint(equalTo: loading.centerYAnchor),
         ])
         let header = buildHeader()
-        let stack = NSStackView(views: [header, generalSection, displaySection, weatherSection, missingAssetsSection, loading])
+        uninstallButton.target = self; uninstallButton.action = #selector(confirmUninstall(_:))
+        uninstallButton.bezelStyle = .rounded
+        uninstallButton.identifier = NSUserInterfaceItemIdentifier("settings.uninstall")
+        let uninstallRow = horizontal([uninstallButton, NSView()])
+        let stack = NSStackView(views: [header, generalSection, displaySection, weatherSection, missingAssetsSection, loading, uninstallRow])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 18
         stack.setCustomSpacing(22, after: header)
         contentStack = stack
@@ -698,6 +881,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         if assetAvailability == nil { assetSpinner.startAnimation(nil) }
         else { assetSpinner.stopAnimation(nil) }
         updateEnabledState()
+        if available { DispatchQueue.main.async { [weak self] in self?.showWallpaperGuideIfNeeded() } }
     }
     private func refreshAssetAvailability() {
         guard assetCheckTask == nil else { return }
@@ -732,6 +916,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     func windowDidBecomeKey(_ notification: Notification) {
         refreshAssetAvailability()
         updateKeyPlaceholder()
+        // A new installation starts with the system wallpaper.
+        if notification.object as? NSWindow === panel, assetAvailability == true {
+            DispatchQueue.main.async { [weak self] in self?.showWallpaperGuideIfNeeded() }
+        }
     }
     private var selectedProvider: SnoopyWeatherProvider {
         let index = providerPopup.indexOfSelectedItem
@@ -750,6 +938,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         cityField.stringValue = storedCity
         menuSwitch.state = SnoopyPreferences.menuBarIconVisible ? .on : .off
         wallpaperSwitch.state = SnoopyPreferences.wallpaperEnabled ? .on : .off
+        wallpaperModePopup.selectItem(at: SnoopyPreferences.usesSystemWallpaper ? 1 : 0)
         powerSavingSwitch.state = SnoopyPreferences.wallpaperPowerSavingOnBattery ? .on : .off
         unifiedDisplaysSwitch.state = SnoopyPreferences.unifiedDisplaysEnabled ? .on : .off
         soundSwitch.state = SnoopyPreferences.soundEnabled ? .on : .off
@@ -893,6 +1082,149 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
 
     // MARK: Display, sound and login item
 
+    /// The system wallpaper is chosen in System Settings; Snoopy does not
+    /// change it. Leaving it, another wallpaper is chosen there too.
+    @objc private func changeWallpaperMode(_ sender: Any?) {
+        let system = wallpaperModePopup.indexOfSelectedItem == 1
+        guard system != SnoopyPreferences.usesSystemWallpaper else { return }
+        SnoopyPreferences.usesSystemWallpaper = system
+        applyDisplaySettings(sender)
+        if system { showWallpaperGuideIfNeeded() }
+    }
+    @objc private func openWallpaperSettings(_ sender: Any?) {
+        wallpaperSetupPopover?.close()
+        if SnoopySystemWallpaper.selection.desktop {
+            SnoopySystemWallpaper.openScreenSaverSettings()
+        } else {
+            SnoopySystemWallpaper.openSettings()
+        }
+    }
+
+    // MARK: Setup guide
+
+    private static let wallpaperGuideShownKey = "SnoopyWallpaperGuideShown"
+    private var wallpaperGuide: SnoopyWallpaperSetupGuide?
+    /// Once: on the first switch to the system wallpaper, or when a new
+    /// installation opens the settings in it and System Settings is not set
+    /// up yet.
+    private func showWallpaperGuideIfNeeded() {
+        guard SnoopyPreferences.usesSystemWallpaper, panel.isVisible, panel.attachedSheet == nil,
+              wallpaperGuide == nil,
+              !SnoopyPreferences.defaults.bool(forKey: Self.wallpaperGuideShownKey) else { return }
+        let guide = SnoopyWallpaperSetupGuide { [weak self] in self?.wallpaperGuide = nil }
+        guard guide.begin() else { return }
+        SnoopyPreferences.defaults.set(true, forKey: Self.wallpaperGuideShownKey)
+        wallpaperGuide = guide
+        panel.beginSheet(guide.sheet)
+        // Return opens System Settings; no focus ring on Skip.
+        guide.sheet.makeFirstResponder(nil)
+    }
+
+    /// What is still missing in System Settings, or nil when Snoopy is both
+    /// the wallpaper and the screen saver.
+    private var wallpaperSetupHint: (text: String, color: NSColor)? {
+        let selection = SnoopySystemWallpaper.selection
+        if !selection.desktop {
+            return (L("请在系统设置中选择 Snoopy 作为墙纸，屏幕保护程序设为“自动”。"), .systemRed)
+        }
+        if !selection.screenSaver { return (L("请在系统设置中把屏幕保护程序设为“自动”。"), .systemYellow) }
+        return nil
+    }
+    private func updateWallpaperSetupIndicator(systemWallpaper: Bool) {
+        let hint = systemWallpaper ? wallpaperSetupHint : nil
+        wallpaperSetupIndicator.isHidden = hint == nil
+        wallpaperSetupIndicator.contentTintColor = hint?.color
+        wallpaperSetupIndicator.toolTip = hint?.text
+        wallpaperSetupIndicator.setAccessibilityLabel(hint?.text)
+        if hint == nil { wallpaperSetupPopover?.close() }
+        wallpaperGuide?.refresh()
+    }
+    private weak var wallpaperSetupPopover: NSPopover?
+    /// The missing step, with a way to System Settings.
+    @objc private func showWallpaperSetup(_ sender: NSButton) {
+        guard let hint = wallpaperSetupHint else { return }
+        let label = NSTextField(wrappingLabelWithString: hint.text)
+        label.font = .systemFont(ofSize: 12)
+        label.isSelectable = false
+        label.preferredMaxLayoutWidth = 340
+        let title = SnoopySystemWallpaper.selection.desktop ? L("打开屏幕保护程序设置…") : L("打开墙纸设置…")
+        let button = NSButton(title: title, target: self, action: #selector(openWallpaperSettings(_:)))
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        let stack = NSStackView(views: [label, button])
+        stack.orientation = .vertical
+        stack.alignment = .trailing
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+        label.widthAnchor.constraint(equalToConstant: 340).isActive = true
+        let controller = NSViewController()
+        controller.view = stack
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = controller
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+        wallpaperSetupPopover = popover
+    }
+
+    /// What each way gives and costs, beside the choice.
+    @objc private func showWallpaperModeInfo(_ sender: NSButton) {
+        let controller = NSViewController()
+        controller.view = Self.wallpaperModeInfoView()
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = controller
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+    }
+
+    private static func wallpaperModeInfoView() -> NSView {
+        let width: CGFloat = 330
+        func heading(_ text: String) -> NSTextField {
+            let label = NSTextField(labelWithString: text)
+            label.font = .boldSystemFont(ofSize: 13)
+            return label
+        }
+        /// A plus (green check) or a drawback (orange mark).
+        func point(_ text: String, good: Bool) -> NSView {
+            let icon = NSImageView(image: NSImage(
+                systemSymbolName: good ? "checkmark.circle.fill" : "exclamationmark.circle.fill",
+                accessibilityDescription: nil) ?? NSImage())
+            icon.contentTintColor = good ? .systemGreen : .systemOrange
+            icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+            icon.setContentHuggingPriority(.required, for: .horizontal)
+            let label = NSTextField(wrappingLabelWithString: text)
+            label.font = .systemFont(ofSize: 12)
+            label.isSelectable = false
+            label.preferredMaxLayoutWidth = width - 20
+            let line = NSStackView(views: [icon, label])
+            line.orientation = .horizontal
+            line.alignment = .firstBaseline
+            line.spacing = 6
+            return line
+        }
+        let classic = [
+            heading(L("传统方式")),
+            point(L("支持 macOS 14 及以上的所有版本。"), good: true),
+            point(L("更适合想要自定义墙纸的用户。"), good: true),
+            point(L("屏保、锁屏和动态桌面分开播放，切换时画面会重新开始。"), good: false),
+            point(L("锁屏有时会显示系统默认墙纸。"), good: false),
+        ]
+        let system = [
+            heading(L("系统壁纸（macOS 26 及以上）")),
+            point(L("桌面、锁屏和屏保是同一段连续的播放，切换时画面不中断。"), good: true),
+            point(L("在系统设置的“墙纸”中选择 Snoopy 来开启或关闭。"), good: true),
+            point(L("需要在系统设置中把屏幕保护程序设为“自动”。"), good: false),
+            point(L("借助 macOS 尚未公开的墙纸功能实现，今后的系统更新中可能会有变化。"), good: false),
+        ]
+        let stack = NSStackView(views: classic + system)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.setCustomSpacing(14, after: classic[classic.count - 1])
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        stack.widthAnchor.constraint(equalToConstant: width + 32).isActive = true
+        return stack
+    }
+
     @objc private func applyDisplaySettings(_ sender: Any?) {
         updateEnabledState()
         SnoopyPreferences.menuBarIconVisible = menuSwitch.state == .on
@@ -934,6 +1266,42 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     @objc private func checkForUpdates(_ sender: Any?) {
         SnoopyCompanionBridge.send(command: "checkForUpdates")
     }
+    @objc private func confirmUninstall(_ sender: Any?) {
+        guard panel.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L("卸载 Snoopy？")
+        let uninstall = alert.addButton(withTitle: L("卸载"))
+        uninstall.hasDestructiveAction = true
+        alert.addButton(withTitle: L("取消"))
+
+        let removeAssets = NSButton(checkboxWithTitle: L("同时删除素材包"), target: nil, action: nil)
+        removeAssets.state = .off
+        let note = NSTextField(wrappingLabelWithString: L("素材包以后也可以手动删除："))
+        note.font = .systemFont(ofSize: 11)
+        note.textColor = .secondaryLabelColor
+        let path = NSTextField(wrappingLabelWithString: AssetPackSupport.runtimeRoot.path)
+        path.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        path.textColor = .secondaryLabelColor
+        path.isSelectable = true
+        let accessory = NSStackView(views: [removeAssets, note, path])
+        accessory.orientation = .vertical
+        accessory.alignment = .leading
+        accessory.spacing = 6
+        accessory.setCustomSpacing(10, after: removeAssets)
+        for label in [note, path] { label.preferredMaxLayoutWidth = 260 }
+        accessory.frame.size = accessory.fittingSize
+        accessory.frame.size.width = max(accessory.frame.width, 260)
+        alert.accessoryView = accessory
+
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            let command = removeAssets.state == .on ? "uninstallWithAssetPack" : "uninstall"
+            self.finish(returnCode: .cancel)
+            SnoopyCompanionBridge.send(command: command)
+        }
+    }
+
     @objc private func quit(_ sender: Any?) {
         finish(returnCode: .cancel)
         SnoopyCompanionBridge.send(command: "quit")
@@ -962,16 +1330,25 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         autoLocationSwitch.isEnabled = weather; frequencyPopup.isEnabled = weather
         cityField.isEnabled = weather && autoLocationSwitch.state != .on
         locateButton.isEnabled = weather; refreshButton.isEnabled = weather
+        // The system wallpaper is always the desktop; the app's own desktop
+        // follows its switch.
+        let systemWallpaper = SnoopyPreferences.systemWallpaperAvailable && wallpaperModePopup.indexOfSelectedItem == 1
+        let desktopPlays = systemWallpaper || wallpaperSwitch.state == .on
+        dynamicDesktopRow.isHidden = systemWallpaper
+        updateWallpaperSetupIndicator(systemWallpaper: systemWallpaper)
+        let soundTitle = systemWallpaper ? L("桌面声音") : L("动态桌面声音")
+        wallpaperSoundRow.titleView?.stringValue = soundTitle
+        wallpaperSoundSwitch.setAccessibilityLabel(soundTitle)
         // The wallpaper's sound follows the wallpaper; its own choice is kept.
-        let wallpaperSound = wallpaperSwitch.state == .on && wallpaperSoundSwitch.state == .on
+        let wallpaperSound = desktopPlays && wallpaperSoundSwitch.state == .on
         // Several displays play sound only while they show the same scene.
         let displayCount = NSScreen.screens.count
         let soundAllowed = SnoopyPreferences.soundAllowed(
             unifiedDisplays: unifiedDisplaysSwitch.state == .on, displayCount: displayCount)
         unifiedDisplaysRow.isHidden = displayCount <= 1
         soundSwitch.isEnabled = soundAllowed
-        wallpaperSoundSwitch.isEnabled = soundAllowed && wallpaperSwitch.state == .on
-        powerSavingSwitch.isEnabled = wallpaperSwitch.state == .on
+        wallpaperSoundSwitch.isEnabled = soundAllowed && desktopPlays
+        powerSavingSwitch.isEnabled = desktopPlays
         volumeSlider.isEnabled = soundAllowed && (soundSwitch.state == .on || wallpaperSound)
         saverSoundNote.isHidden = soundAllowed; wallpaperSoundNote.isHidden = soundAllowed
         loginItemSwitch.isEnabled = !loginItemUpdating
@@ -993,12 +1370,19 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
                 headerHeight.constant = max(40, min(84, room))
                 panel.contentView?.layoutSubtreeIfNeeded()
             }
-            // Never taller than the screen: the footer stays visible and the settings scroll.
-            var height = max(340, stack.fittingSize.height + 100)
+            // The height can be dragged, from a short window up to all the
+            // settings but never past the screen: the footer stays visible
+            // and the settings scroll.
+            var tallest = stack.fittingSize.height + 100
             if let screen = panel.screen ?? NSScreen.main {
                 let chrome = panel.frame.height - panel.contentRect(forFrameRect: panel.frame).height
-                height = min(height, screen.visibleFrame.height - chrome - 24)
+                tallest = min(tallest, screen.visibleFrame.height - chrome - 24)
             }
+            let shortest = min(Self.shortestHeight, tallest)
+            tallest = max(tallest, shortest)
+            panel.contentMinSize = NSSize(width: 568, height: shortest)
+            panel.contentMaxSize = NSSize(width: 568, height: tallest)
+            let height = max(shortest, min(tallest, chosenHeight ?? Self.defaultHeight))
             let top = panel.frame.maxY
             panel.setContentSize(NSSize(width: 568, height: height))
             if panel.isVisible {
@@ -1010,6 +1394,14 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
             }
         }
         panel.contentView?.layoutSubtreeIfNeeded()
+    }
+    /// Content heights of the settings window. Taller settings scroll.
+    private static let defaultHeight: CGFloat = 720
+    private static let shortestHeight: CGFloat = 340
+    /// The height the user dragged the window to, while Snoopy runs.
+    private var chosenHeight: CGFloat?
+    func windowDidEndLiveResize(_ notification: Notification) {
+        chosenHeight = panel.contentRect(forFrameRect: panel.frame).height
     }
     private func beginUsage() {
         SnoopyCompanionBridge.setUsage(id: usageID, active: true, kind: "settings")
@@ -1034,6 +1426,13 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
                 Task { @MainActor in
                     guard let self else { return }
                     self.updateStatus(); self.updateKeyPlaceholder(); self.refreshLoginItem()
+                    // Snoopy may have been chosen, or left, in System Settings.
+                    // The app may have turned the desktop off with it; a
+                    // later change here must not write the old state back.
+                    SnoopyPreferences.defaults.synchronize()
+                    self.wallpaperModePopup.selectItem(at: SnoopyPreferences.usesSystemWallpaper ? 1 : 0)
+                    self.wallpaperSwitch.state = SnoopyPreferences.wallpaperEnabled ? .on : .off
+                    self.updateEnabledState()
                 }
             }
         }

@@ -30,6 +30,14 @@ def bundle(path, version):
     (path / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": IDENTIFIER}))
     executable(path / "Contents/MacOS/SnoopyCompanion", '''#!/bin/bash
 set -euo pipefail
+if [ "${1:-}" = --login-item-status ]; then
+  printf '{"status":"%s"}\n' "${SNOOPY_INSTALL_TEST_LOGIN:-notRegistered}"
+  exit 0
+fi
+if [ "${1:-}" = --set-login-item ]; then
+  printf 'login:%s:%s\n' "$2" "$(cat "$(dirname "$0")/../../version")" >> "$SNOOPY_INSTALL_TEST_TRACE"
+  exit 0
+fi
 if [ "${1:-}" = --prepare-assets ]; then
   [ "$SNOOPY_INSTALL_TEST_FAILURE" != assets ] || exit 7
   if [ ! -f "$SNOOPY_INSTALL_TEST_ROOT/Library/Application Support/Snoopy/AssetPack/fixture" ]; then
@@ -46,7 +54,7 @@ def digest_tree(path):
 
 
 def run_case(directory, name, *, existing=False, assets=True, failure="", unrelated=False,
-             legacy_name="Snoopy.saver", unrelated_saver=False, earlier_names=False):
+             legacy_name="Snoopy.saver", unrelated_saver=False, earlier_names=False, login=False):
     case = directory / name
     case.mkdir()
     user = case / "user"
@@ -116,13 +124,27 @@ exec /bin/mv "$@"
     executable(installer, transformed)
     trace = case / "trace"
     env = os.environ.copy()
-    env.update(SNOOPY_INSTALL_TEST_ROOT=str(user), SNOOPY_INSTALL_TEST_TRACE=str(trace),
-               SNOOPY_INSTALL_TEST_FAILURE=failure, PATH=str(mocks) + ":" + env["PATH"])
+    # Never the real Applications folder: a missing folder keeps the home one.
+    env.update(SNOOPY_SYSTEM_APPLICATIONS=str(case / "no-system-applications"),
+               SNOOPY_INSTALL_TEST_ROOT=str(user), SNOOPY_INSTALL_TEST_TRACE=str(trace),
+               SNOOPY_INSTALL_TEST_FAILURE=failure, PATH=str(mocks) + ":" + env["PATH"],
+               SNOOPY_INSTALL_TEST_LOGIN="enabled" if login else "notRegistered")
     result = subprocess.run(["/bin/bash", str(installer), str(product)], env=env,
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     success = not failure and not unrelated
     assert (result.returncode == 0) == success, (name, result.returncode, result.stdout, result.stderr)
     trace_lines = trace.read_text().splitlines() if trace.exists() else []
+    login_actions = [line for line in trace_lines if line.startswith("login:")]
+    if not login:
+        assert not login_actions, (name, trace_lines)
+    elif success:
+        # The old app gives the login item up before it moves; the new one takes it.
+        assert login_actions == ["login:disabled:old-app", "login:enabled:new"], (name, trace_lines)
+    else:
+        # Given back to the old app, from the new one if it had taken it.
+        assert login_actions in ([], ["login:disabled:old-app", "login:enabled:old-app"],
+                                 ["login:disabled:old-app", "login:enabled:new", "login:disabled:new",
+                                  "login:enabled:old-app"]), (name, trace_lines)
     refresh_actions = [line for line in trace_lines if line.startswith("pkill:")
                        and line.split()[-1] in {"WallpaperLegacyExtension", "WallpaperAgent"}]
     if success:
@@ -167,3 +189,6 @@ if __name__ == "__main__":
         run_case(root, "rollback-app-launch", existing=True, failure="open")
         run_case(root, "invalid-signature", existing=True, failure="sign")
         run_case(root, "unrelated-application", unrelated=True)
+        run_case(root, "login-item-follows-upgrade", existing=True, login=True)
+        run_case(root, "login-item-restored-on-rollback", existing=True, login=True, failure="open")
+        run_case(root, "login-item-kept-when-move-fails", existing=True, login=True, failure="move-app")

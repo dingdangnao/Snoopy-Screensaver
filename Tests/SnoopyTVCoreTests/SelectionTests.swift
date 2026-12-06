@@ -853,4 +853,18 @@ final class SelectionTests: XCTestCase {
         XCTAssertLessThanOrEqual(StillScenePlanner.start(of: slot), date)
         XCTAssertGreaterThan(StillScenePlanner.start(of: slot + 1), date)
     }
+
+    func testEnteringPowerSavingKeepsTheRoomForHalfAnInterval() {
+        let boundary = StillScenePlanner.start(of: 6_000_001)
+        // Four seconds before a boundary: that one is skipped.
+        let late = boundary.addingTimeInterval(-4)
+        XCTAssertEqual(StillScenePlanner.nextChange(after: late, minimumDelay: 150), boundary.addingTimeInterval(300))
+        // Well before it: the boundary stays.
+        let early = boundary.addingTimeInterval(-200)
+        XCTAssertEqual(StillScenePlanner.nextChange(after: early, minimumDelay: 150), boundary)
+        // Rotations themselves change at every boundary; displays entering
+        // together get the same time.
+        XCTAssertEqual(StillScenePlanner.nextChange(after: late), boundary)
+        XCTAssertEqual(StillScenePlanner.nextChange(after: boundary), boundary.addingTimeInterval(300))
+    }
 }

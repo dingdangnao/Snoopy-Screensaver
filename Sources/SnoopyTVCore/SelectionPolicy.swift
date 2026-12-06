@@ -113,6 +113,17 @@ public enum StillScenePlanner {
         Date(timeIntervalSince1970: TimeInterval(slot) * interval)
     }
 
+    /// The slot boundary at which the still scene next changes. Entering
+    /// power saving keeps the room on screen for at least `minimumDelay`:
+    /// a boundary only seconds away would swap it right after the switch.
+    /// Displays that enter together still change together.
+    public static func nextChange(after date: Date, interval: TimeInterval = interval,
+                                  minimumDelay: TimeInterval = 0) -> Date {
+        var next = start(of: slot(at: date, interval: interval) + 1, interval: interval)
+        while next.timeIntervalSince(date) < minimumDelay { next = next.addingTimeInterval(interval) }
+        return next
+    }
+
     /// `salt` is zero for displays that show one scene together; a display
     /// playing on its own passes its own value. The room differs from
     /// `avoiding`, the one on screen, whenever there is a choice; displays

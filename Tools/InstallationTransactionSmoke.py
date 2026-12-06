@@ -93,6 +93,11 @@ def run_case(directory, name, *, existing=False, assets=True, failure="", unrela
     before_app = digest_tree(old_app) if old_app.exists() else None
     before_saver = digest_tree(old_saver) if old_saver.exists() else None
     before_assets = digest_tree(support / "AssetPack")
+    # An earlier update's program backup, and an asset pack backup.
+    earlier_backup = support / "Backups/Savers-20200101-000000-1"
+    (earlier_backup / "Snoopy.app").mkdir(parents=True)
+    (support / "Backups/AssetPack-kept").mkdir(parents=True)
+    (support / "Backups/AssetPack-kept/fixture").write_bytes(b"kept")
     mocks = case / "mocks"
     executable(mocks / "no-process", "#!/bin/bash\nexit 1\n")
     executable(mocks / "signal-process", '''#!/bin/bash
@@ -157,16 +162,24 @@ exec /bin/mv "$@"
                             f"pkill:-x -u {os.getuid()} WallpaperAgent"]
         assert refresh_actions == expected_refresh, (name, trace_lines)
         assert trace_lines[-3:] == [f"open:{app}", *expected_refresh], (name, trace_lines)
+        # Only the version just replaced is kept.
+        program_backups = sorted((support / "Backups").glob("Savers-*"))
         if existing:
-            backup, = (support / "Backups").iterdir()
+            backup, = program_backups
             assert digest_tree(backup / "Snoopy.app") == before_app
             assert digest_tree(backup / legacy_name) == before_saver
+            assert "旧版本备份：" in result.stdout, name
+        else:
+            assert not program_backups, (name, program_backups)
+            assert "旧版本备份：" not in result.stdout, name
     else:
         assert not refresh_actions, (name, trace_lines)
         assert (digest_tree(old_app) if old_app.exists() else None) == before_app, name
         assert (digest_tree(old_saver) if old_saver.exists() else None) == before_saver, name
+        assert earlier_backup.is_dir(), name
     assert (digest_tree(neighbor) if neighbor.exists() else None) == before_neighbor, name
     assert digest_tree(support / "AssetPack") == before_assets, name
+    assert (support / "Backups/AssetPack-kept/fixture").read_bytes() == b"kept", name
     assert not list(user.rglob(".Snoopy-install.*")), name
     print(f"PASS {name}")
 

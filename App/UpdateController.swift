@@ -182,14 +182,40 @@ final class UpdateController: NSObject {
         let width: CGFloat = 420
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: 220))
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        // Overlay scrollers keep the text width, so the height measured below holds.
+        scroll.scrollerStyle = .overlay
         scroll.borderType = .bezelBorder
-        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 220))
+        // An opaque document view keeps AppKit's responsive scrolling, which
+        // scrolls smoothly even while the wallpaper keeps the main thread busy;
+        // a transparent one is redrawn on the main thread at every step.
+        scroll.drawsBackground = true
+        scroll.backgroundColor = .textBackgroundColor
+        let contentWidth = scroll.contentSize.width
+        // TextKit 1 lays the notes out at once, so their height is exact
+        // (TextKit 2 estimates it and keeps growing after the alert appears).
+        let text = NSTextView(usingTextLayoutManager: false)
+        text.frame = NSRect(x: 0, y: 0, width: contentWidth, height: 220)
         text.isEditable = false
         text.isSelectable = true
-        text.drawsBackground = false
+        text.drawsBackground = true
+        text.backgroundColor = .textBackgroundColor
         text.textContainerInset = NSSize(width: 6, height: 8)
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
         text.autoresizingMask = [.width]
+        text.minSize = NSSize(width: 0, height: 0)
+        text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        text.textContainer?.widthTracksTextView = true
+        text.textContainer?.containerSize = NSSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude)
         text.textStorage?.setAttributedString(renderedNotes(notes))
+        // Short notes fit without scrolling; long ones stop at a height that
+        // still leaves the alert on a small display.
+        if let layout = text.layoutManager, let container = text.textContainer { layout.ensureLayout(for: container) }
+        text.sizeToFit()
+        let needed = ceil(text.frame.height)
+        let borders = scroll.frame.height - scroll.contentSize.height
+        scroll.frame.size.height = min(max(needed, 60), 360) + borders
         scroll.documentView = text
         return scroll
     }

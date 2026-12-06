@@ -684,7 +684,7 @@ final class SnoopySaverView: ScreenSaverView {
         stillMode = true
         NSLog("SnoopyTVScreenSaver: power saving on; still scene %@+%@", choice.idleSceneID, choice.basePoseID)
         showStill(view, fadeDuration: fadeDuration)
-        scheduleStillRotation()
+        scheduleStillRotation(minimumDelay: stillInterval / 2)
     }
 
     private func exitStillMode() {
@@ -806,10 +806,9 @@ final class SnoopySaverView: ScreenSaverView {
         layer?.backgroundColor = NSColor.black.cgColor
     }
 
-    private func scheduleStillRotation() {
+    private func scheduleStillRotation(minimumDelay: TimeInterval = 0) {
         stillTimer?.invalidate()
-        let interval = stillInterval
-        let next = StillScenePlanner.start(of: StillScenePlanner.slot(at: Date(), interval: interval) + 1, interval: interval)
+        let next = StillScenePlanner.nextChange(after: Date(), interval: stillInterval, minimumDelay: minimumDelay)
         let timer = Timer(fire: next.addingTimeInterval(0.05), interval: 0, repeats: false) { [weak self] _ in
             guard let self, self.stillMode, !self.isStopping else { return }
             self.showPlannedStill(fadeDuration: 1.5)

@@ -256,4 +256,13 @@ if [ -n "${TMPDIR:-}" ]; then
   CACHE_ROOT="$(dirname "${TMPDIR%/}")/C/com.apple.wallpaper.extension.legacy/com.apple.wallpaper.legacy.thumbnails"
   rm -f "$CACHE_ROOT/60267a63a5c4ec8b424ed1dd8f6742bd0c348613e92822888e50ca3d001980fb.png"
 fi
-printf '应用程序：%s\n屏幕保护程序：%s\n素材包：%s\n旧版本备份：%s\n' "$APP_TARGET" "$DEST/Snoopy.saver" "$SUPPORT/AssetPack" "$BACKUP"
+
+# Only the version just replaced is kept. Backups of earlier updates go, and
+# so does this one when there was nothing to replace.
+for previous_backup in "$SUPPORT/Backups"/Savers-*; do
+  [ "$previous_backup" = "$BACKUP" ] || rm -rf "$previous_backup"
+done
+rmdir "$BACKUP" 2>/dev/null || true
+rmdir "$SUPPORT/Backups" 2>/dev/null || true
+printf '应用程序：%s\n屏幕保护程序：%s\n素材包：%s\n' "$APP_TARGET" "$DEST/Snoopy.saver" "$SUPPORT/AssetPack"
+if [ -d "$BACKUP" ]; then printf '旧版本备份：%s\n' "$BACKUP"; fi

@@ -469,11 +469,11 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         title.font = .systemFont(ofSize: 18, weight: .semibold)
         let sourceInfo = sourceImage.deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("App/Info.plist")
-        let sourceVersion = (try? Data(contentsOf: sourceInfo)).flatMap {
-            (try? PropertyListSerialization.propertyList(from: $0, format: nil)) as? [String: Any]
-        }?["CFBundleShortVersionString"] as? String
+        // The source plist is only for unbundled builds; an installed saver has its own version.
         let versionString = Bundle(for: Self.self).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            ?? sourceVersion ?? "—"
+            ?? (try? Data(contentsOf: sourceInfo)).flatMap {
+                (try? PropertyListSerialization.propertyList(from: $0, format: nil)) as? [String: Any]
+            }?["CFBundleShortVersionString"] as? String ?? "—"
         let version = NSTextField(labelWithString: "v\(versionString)")
         version.identifier = NSUserInterfaceItemIdentifier("settings.version")
         version.font = .systemFont(ofSize: 12)

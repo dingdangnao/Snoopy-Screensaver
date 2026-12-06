@@ -19,13 +19,18 @@ public final class SharedDisplayCoordinator {
     public struct Update {
         public let revision: String
         public let payload: Data?
+        /// For the leader: displays asked to join, or it has just taken the lead.
         public let restartRequested: Bool
         public let isLeader: Bool
+        /// This instance has just become the leader.
+        public let tookLeadership: Bool
     }
 
     private struct Snapshot: Codable {
         let revision: String
         let payload: Data
+        /// Counts amendments of this revision; absent from earlier versions.
+        var amendment: Int?
     }
 
     private let directory: URL
@@ -35,11 +40,19 @@ public final class SharedDisplayCoordinator {
     private var stopped = false
     private var leadershipChanged = false
     private var lastRevision: String?
+    private var lastAmendment: Int?
+    /// The revision in the snapshot file, while this leader wrote it.
+    private var publishedRevision: String?
+    private var publishedAmendment = 0
     private var ownRequests: Set<URL> = []
+    /// An instance that does not prefer the lead leaves it this long to one
+    /// that does, so the main display leads when the displays start together.
+    private let leadershipEligibleAt: TimeInterval
     public private(set) var isLeader = false
     public var coordinationDirectory: URL { directory }
 
-    public init(directory: URL, group: String) throws {
+    public init(directory: URL, group: String, prefersLeadership: Bool = true,
+                leadershipDelay: TimeInterval = 2) throws {
         guard !group.isEmpty, group != ".", group != "..",
               group.utf8.allSatisfy({ byte in
                   (48...57).contains(byte) || (65...90).contains(byte)
@@ -51,6 +64,7 @@ public final class SharedDisplayCoordinator {
         self.directory = directory.appendingPathComponent(group, isDirectory: true)
         requestDirectory = self.directory.appendingPathComponent("Requests", isDirectory: true)
         snapshotURL = self.directory.appendingPathComponent("snapshot.json")
+        leadershipEligibleAt = ProcessInfo.processInfo.systemUptime + (prefersLeadership ? 0 : leadershipDelay)
         try Self.makePrivateDirectory(directory)
         try Self.makePrivateDirectory(self.directory)
         try Self.makePrivateDirectory(requestDirectory)
@@ -59,7 +73,7 @@ public final class SharedDisplayCoordinator {
         guard lockDescriptor >= 0 else { throw Self.posixError() }
         do {
             guard fchmod(lockDescriptor, 0o600) == 0 else { throw Self.posixError() }
-            if try acquireLeadership() { return }
+            if prefersLeadership, try acquireLeadership() { return }
             try requestRestart()
         } catch {
             stop()
@@ -70,22 +84,30 @@ public final class SharedDisplayCoordinator {
     deinit { stop() }
 
     /// Returns each published revision once. A joining follower waits until its
-    /// restart request is consumed, so it cannot replay the previous session.
-    public func poll() throws -> Update? {
+    /// restart request is consumed. A leader that restarts the session for it
+    /// (`restartingSession`) first removes the snapshot, so the joiner cannot
+    /// replay the previous session; one that does not keeps it for the others.
+    public func poll(restartingSession: Bool = true) throws -> Update? {
         guard !stopped else { return nil }
-        if !isLeader { _ = try acquireLeadership() }
+        if !isLeader, ProcessInfo.processInfo.systemUptime >= leadershipEligibleAt {
+            _ = try acquireLeadership()
+        }
         if isLeader {
             let requests = try pendingRequests()
             guard leadershipChanged || !requests.isEmpty else { return nil }
             // Remove the old snapshot before acknowledging requests. Followers
             // may then see no snapshot briefly, but will never see the old one.
-            try removeIfPresent(snapshotURL)
+            if restartingSession {
+                try removeIfPresent(snapshotURL)
+                publishedRevision = nil
+            }
             for request in requests { try removeIfPresent(request) }
             ownRequests.subtract(requests)
+            let tookLeadership = leadershipChanged
             leadershipChanged = false
             lastRevision = nil
             return Update(revision: UUID().uuidString, payload: nil,
-                          restartRequested: true, isLeader: true)
+                          restartRequested: true, isLeader: true, tookLeadership: tookLeadership)
         }
         ownRequests = ownRequests.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard ownRequests.isEmpty else { return nil }
@@ -93,10 +115,11 @@ public final class SharedDisplayCoordinator {
         do { data = try Data(contentsOf: snapshotURL) }
         catch where Self.isMissingFile(error) { return nil }
         let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
-        guard snapshot.revision != lastRevision else { return nil }
+        guard snapshot.revision != lastRevision || snapshot.amendment != lastAmendment else { return nil }
         lastRevision = snapshot.revision
+        lastAmendment = snapshot.amendment
         return Update(revision: snapshot.revision, payload: snapshot.payload,
-                      restartRequested: false, isLeader: false)
+                      restartRequested: false, isLeader: false, tookLeadership: false)
     }
 
     /// Only the lock owner publishes. Recording the revision locally prevents
@@ -110,7 +133,19 @@ public final class SharedDisplayCoordinator {
         let snapshot = Snapshot(revision: UUID().uuidString, payload: payload)
         try Self.writePrivately(try JSONEncoder().encode(snapshot), to: snapshotURL)
         lastRevision = snapshot.revision
+        publishedRevision = snapshot.revision
+        publishedAmendment = 0
         return snapshot.revision
+    }
+
+    /// Replaces the payload of the current revision. Every follower receives
+    /// it again under the same revision: one that applied the revision
+    /// ignores it, one still waiting to join can use the new payload.
+    public func amend(_ payload: Data) throws {
+        guard !stopped, isLeader, let revision = publishedRevision else { return }
+        publishedAmendment += 1
+        let snapshot = Snapshot(revision: revision, payload: payload, amendment: publishedAmendment)
+        try Self.writePrivately(try JSONEncoder().encode(snapshot), to: snapshotURL)
     }
 
     /// True while a restart this instance requested has not yet been
@@ -148,6 +183,7 @@ public final class SharedDisplayCoordinator {
         isLeader = true
         // A new owner starts a fresh session, including after a host crashes.
         try removeIfPresent(snapshotURL)
+        publishedRevision = nil
         leadershipChanged = true
         lastRevision = nil
         return true

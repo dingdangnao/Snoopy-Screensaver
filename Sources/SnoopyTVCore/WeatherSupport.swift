@@ -87,6 +87,17 @@ public enum SnoopyWeatherStatus {
             && ![notUpdated, off, updating, locatingAndUpdating].contains { $0.key == text }
             && !text.hasSuffix(SnoopyLocalizedMessage.statusSeparator + inProgress.key)
     }
+
+    /// Whether the status asks for the API Key, or the QWeather API Host
+    /// entered with it, to be filled in again in the settings. Until then
+    /// there is no current weather to show.
+    public static func needsCredentials(_ status: SnoopyLocalizedMessage) -> Bool {
+        let reasons = [SnoopyWeatherError.missingKey, .authorization, .invalidHost,
+                       .credentialAccess(status: 0), .credentialSave(status: 0)].map(\.localizedMessage)
+            + [SnoopyWeatherRequestFailure.authentication, .host].map(\.message)
+        let text = status.source
+        return reasons.contains { text.contains($0.source) }
+    }
 }
 
 public enum SnoopyWeatherConditionMapper {

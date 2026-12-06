@@ -200,6 +200,47 @@ final class SnoopySaverView: ScreenSaverView {
         // "Next scene" state; absent from snapshots of earlier versions.
         var pendingOutroAssetID: String?
         var requestedIdleEntryMovieTime: TimeInterval?
+        /// Where the leader's ActiveScene movie stood at an uptime, added once
+        /// it plays; a display joining mid-movie starts its copy from there.
+        var activeVideoAnchor: ActiveVideoAnchor?
+        /// The IdleScene layers that outlive single decisions, as the leader
+        /// shows them; a joining display starts its own copies in step.
+        var layerAnchor: LayerAnchor?
+    }
+
+    private struct ActiveVideoAnchor: Codable {
+        var movieTime: TimeInterval
+        var uptime: TimeInterval
+        func movieTime(at uptime: TimeInterval) -> TimeInterval { movieTime + uptime - self.uptime }
+    }
+
+    private struct LayerAnchor: Codable {
+        var uptime: TimeInterval
+        /// The IdleScene's looping background movie and where it stood.
+        var backgroundPath: String?
+        var backgroundTime: TimeInterval?
+        /// A visitor on screen, which may have come with an earlier decision.
+        var visitor: VisitorAnchor?
+    }
+
+    private struct VisitorAnchor: Codable {
+        var assetID: String
+        var paths: [String]
+        var sprite: SpriteRecord
+        var ignoresSceneOffset: Bool
+        var isFullscreenEffect: Bool
+        var isBackgroundPlane: Bool
+        var itemIndex: Int
+        var itemTime: TimeInterval
+        var finishesPlayback: Bool
+
+        var plan: VisitorPlaybackPlan {
+            VisitorPlaybackPlan(
+                assetID: assetID,
+                media: PhasedVideoPlan(urls: paths.map { URL(fileURLWithPath: $0) }, sprite: sprite, loopCount: 0),
+                ignoresSceneOffset: ignoresSceneOffset, isFullscreenEffect: isFullscreenEffect,
+                isBackgroundPlane: isBackgroundPlane)
+        }
     }
 
     private static let displaySyncNotification = Notification.Name("com.dingdangnao.snoopy.display-playback")
@@ -217,6 +258,24 @@ final class SnoopySaverView: ScreenSaverView {
     private var deferredDisplaySnapshot: (DisplayPlaybackSnapshot, String)?
     private var awaitingDisplayRestart = false
     private var lastDisplaySyncAttempt = Date.distantPast
+    /// When this display began or joined the shared session.
+    private var displaySessionStartedAt: TimeInterval?
+    /// When this display last asked to join; older decisions are not replayed.
+    private var displayJoinRequestedAt: TimeInterval = 0
+    /// The leader's latest decision, and the revision whose movie it anchored.
+    private var publishedDisplaySnapshot: DisplayPlaybackSnapshot?
+    private var anchoredDisplayRevision = ""
+    /// Set while a joining display starts the leader's running movie.
+    private var joinVideoAnchor: ActiveVideoAnchor?
+    private var joinLayerAnchor: LayerAnchor?
+    /// The visitor on screen, so the leader can hand it to a joining display.
+    private var currentVisitorPlan: (plan: VisitorPlaybackPlan, finishesPlayback: Bool)?
+    private var alignedStartObservations: [NSKeyValueObservation] = []
+    /// Displays that join a session this young start it again with the
+    /// leader, as when the saver starts on every display at once. Later the
+    /// leader keeps playing and they join at its next decision, so connecting
+    /// or waking a display never changes what the others show.
+    private static let displaySessionJoinWindow: TimeInterval = 5
     private var usesUnifiedDisplays: Bool { !isPreview && SnoopyPreferences.unifiedDisplaysEnabled }
     private var isDisplayFollower: Bool { displayCoordinator != nil && displayCoordinator?.isLeader == false }
     private var decisionUptime: TimeInterval { synchronizedDecisionUptime ?? ProcessInfo.processInfo.systemUptime }
@@ -841,12 +900,77 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func makeDisplayCoordinator() throws -> SharedDisplayCoordinator {
-        try SharedDisplayCoordinator(
+        displayJoinRequestedAt = ProcessInfo.processInfo.systemUptime
+        return try SharedDisplayCoordinator(
             directory: SharedDisplayCoordinator.playbackDirectory(
                 preferred: SnoopyCompanionBridge.runtimeRoot.appendingPathComponent("DisplayPlayback")
             ),
-            group: SnoopyCompanionBridge.isCompanion ? "wallpaper" : "screensaver"
+            group: SnoopyCompanionBridge.isCompanion ? "wallpaper" : "screensaver",
+            prefersLeadership: isOnMainDisplay
         )
+    }
+
+    /// Once the leader's ActiveScene movie or composited character plays,
+    /// record where it stands so a display connected during it can start
+    /// there instead of waiting for the next scene.
+    private func anchorActiveVideoIfNeeded() {
+        guard let coordinator = displayCoordinator, coordinator.isLeader,
+              !displaySyncRevision.isEmpty, anchoredDisplayRevision != displaySyncRevision,
+              var snapshot = publishedDisplaySnapshot, snapshot.event == .advance,
+              // An ActiveScene movie already runs under its Reveal.
+              playerLayer != nil || (compositeVideoLayer != nil && transitionHostView == nil),
+              let player, player.rate > 0,
+              // The player reports its rate before its clock moves; a time
+              // read then lags and a joining display would run ahead.
+              let timebase = player.currentItem?.timebase, CMTimebaseGetRate(timebase) > 0 else { return }
+        let movieTime = CMTimebaseGetTime(timebase).seconds
+        guard movieTime.isFinite, movieTime > 0.3 else { return }
+        anchoredDisplayRevision = displaySyncRevision
+        snapshot.activeVideoAnchor = ActiveVideoAnchor(movieTime: movieTime,
+                                                       uptime: ProcessInfo.processInfo.systemUptime)
+        snapshot.layerAnchor = currentLayerAnchor()
+        try? coordinator.amend(JSONEncoder().encode(snapshot))
+    }
+
+    /// The background loop and visitor this display shows now.
+    private func currentLayerAnchor() -> LayerAnchor? {
+        var anchor = LayerAnchor(uptime: ProcessInfo.processInfo.systemUptime)
+        if let background = backgroundVideoPlayer, background.rate > 0,
+           let url = (background.currentItem?.asset as? AVURLAsset)?.url {
+            let time = background.currentTime().seconds
+            if time.isFinite {
+                anchor.backgroundPath = url.path
+                anchor.backgroundTime = time
+            }
+        }
+        if let current = currentVisitorPlan, let visitor = visitorPlayer, !visitor.items().isEmpty {
+            let plan = current.plan
+            let time = visitor.currentTime().seconds
+            anchor.visitor = VisitorAnchor(
+                assetID: plan.assetID, paths: plan.media.urls.map(\.path), sprite: plan.media.sprite,
+                ignoresSceneOffset: plan.ignoresSceneOffset, isFullscreenEffect: plan.isFullscreenEffect,
+                isBackgroundPlane: plan.isBackgroundPlane,
+                itemIndex: max(0, plan.media.urls.count - visitor.items().count),
+                itemTime: time.isFinite ? time : 0, finishesPlayback: current.finishesPlayback)
+        }
+        return anchor.backgroundPath == nil && anchor.visitor == nil ? nil : anchor
+    }
+
+    /// The main display (the one with the menu bar) leads Unified Displays.
+    private var isOnMainDisplay: Bool {
+        guard let number = window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        else { return true }
+        return number.uint32Value == CGMainDisplayID()
+    }
+
+    private var displaySessionIsEstablished: Bool {
+        guard let started = displaySessionStartedAt else { return false }
+        return ProcessInfo.processInfo.systemUptime - started >= Self.displaySessionJoinWindow
+    }
+
+    /// A follower in step with the session it followed can lead it on.
+    private var canContinueDisplaySession: Bool {
+        displaySessionStartedAt != nil && !displaySyncRevision.isEmpty && !awaitingDisplayRestart
     }
 
     private func stopDisplaySynchronization() {
@@ -862,6 +986,9 @@ final class SnoopySaverView: ScreenSaverView {
         deferredDisplaySnapshot = nil
         awaitingDisplayRestart = false
         lastDisplaySyncAttempt = .distantPast
+        displaySessionStartedAt = nil
+        publishedDisplaySnapshot = nil
+        anchoredDisplayRevision = ""
     }
 
     private func updateDisplaySynchronization() {
@@ -871,6 +998,7 @@ final class SnoopySaverView: ScreenSaverView {
                 displayCoordinator?.stop()
                 displayCoordinator = nil
                 displaySyncRevision = ""
+                displaySessionStartedAt = nil
                 lastDisplaySyncAttempt = .distantPast
                 cancelPendingAdvance()
                 cleanCurrentPlayback()
@@ -886,15 +1014,33 @@ final class SnoopySaverView: ScreenSaverView {
                 displayCoordinator = try makeDisplayCoordinator()
                 cancelPendingAdvance()
             }
-            guard let update = try displayCoordinator?.poll() else { return }
+            // The leader asks for a restart itself when its playback fails.
+            anchorActiveVideoIfNeeded()
+            let restartsForJoiners = !displaySessionIsEstablished || awaitingDisplayRestart
+            guard let update = try displayCoordinator?.poll(restartingSession: restartsForJoiners) else { return }
             if update.restartRequested, update.isLeader {
-                // A new/returning display joins at a common scene boundary.
-                // This also recovers ownership when its previous host exits.
+                if update.tookLeadership, canContinueDisplaySession {
+                    // The leading display went away: carry on with the scene
+                    // this one already shows. Its own boundaries now decide;
+                    // one already passed is picked up by animateOneFrame.
+                    NSLog("SnoopyTVScreenSaver: took display leadership; continuing session")
+                    synchronizedContext = nil
+                    synchronizedDecisionUptime = nil
+                    return
+                }
+                if !update.tookLeadership, !restartsForJoiners {
+                    // The joining display follows from the next decision.
+                    NSLog("SnoopyTVScreenSaver: display joining; it follows from the next scene")
+                    return
+                }
+                // Displays starting together begin one session. This also
+                // recovers ownership when its previous host exits mid-start.
                 cancelPendingAdvance()
                 cleanCurrentPlayback()
                 resetPlaybackSession()
                 displaySessionID = UUID().uuidString
                 displaySyncRevision = ""
+                displaySessionStartedAt = ProcessInfo.processInfo.systemUptime
                 playNext()
             } else if !update.isLeader, let payload = update.payload {
                 let snapshot = try JSONDecoder().decode(DisplayPlaybackSnapshot.self, from: payload)
@@ -907,6 +1053,7 @@ final class SnoopySaverView: ScreenSaverView {
             displayCoordinator?.stop()
             displayCoordinator = nil
             displaySyncRevision = ""
+            displaySessionStartedAt = nil
             synchronizedContext = nil
             synchronizedDecisionUptime = nil
             if !isPlaying { scheduleNext(after: 0.05) }
@@ -920,7 +1067,7 @@ final class SnoopySaverView: ScreenSaverView {
         synchronizedContext = nil
         let context = currentContext()
         let uptime = ProcessInfo.processInfo.systemUptime
-        let snapshot = DisplayPlaybackSnapshot(
+        var snapshot = DisplayPlaybackSnapshot(
             event: event, sessionID: displaySessionID, previousRevision: displaySyncRevision,
             context: context, uptime: uptime,
             seed: seed, memory: memory, sessionState: sessionState,
@@ -935,8 +1082,10 @@ final class SnoopySaverView: ScreenSaverView {
             holdingActiveFrameForIdleEntry: holdingActiveFrameForIdleEntry,
             pendingOutroAssetID: pendingOutroAssetID, requestedIdleEntryMovieTime: requestedIdleEntryMovieTime
         )
+        snapshot.layerAnchor = currentLayerAnchor()
         synchronizedContext = context
         synchronizedDecisionUptime = uptime
+        publishedDisplaySnapshot = snapshot
         do {
             displaySyncRevision = try coordinator.publish(JSONEncoder().encode(snapshot))
             DistributedNotificationCenter.default().postNotificationName(
@@ -955,6 +1104,7 @@ final class SnoopySaverView: ScreenSaverView {
         // can recover. Without one, a follower rejects every later decision
         // and freezes while the other displays keep playing.
         if !awaitingDisplayRestart || !displayCoordinator.hasPendingRestartRequest() {
+            if !awaitingDisplayRestart { displayJoinRequestedAt = ProcessInfo.processInfo.systemUptime }
             try? displayCoordinator.requestRestart()
         }
         awaitingDisplayRestart = true
@@ -963,14 +1113,26 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func applyDisplaySnapshot(_ snapshot: DisplayPlaybackSnapshot, revision: String) {
-        guard !isStopping else { return }
+        // An amended decision this display has already applied.
+        guard !isStopping, revision != displaySyncRevision else { return }
         let beginsSession = snapshot.previousRevision.isEmpty
         let followsCurrent = snapshot.sessionID == displaySessionID
             && snapshot.previousRevision == displaySyncRevision
-        guard beginsSession || (!awaitingDisplayRestart && followsCurrent) else {
+        // A display that has not followed yet, or lost step, takes the
+        // session up at a decision made after it asked: a new session, or the
+        // next scene of a running one. A Hide needs the movie it covers.
+        let joining = displaySyncRevision.isEmpty || awaitingDisplayRestart
+        var joinAnchor: ActiveVideoAnchor?
+        if joining, snapshot.uptime < displayJoinRequestedAt {
+            // Only a movie already playing can be joined part way through.
+            guard snapshot.event == .advance, let anchor = snapshot.activeVideoAnchor else { return }
+            joinAnchor = anchor
+        }
+        let joinsSession = joining && (beginsSession || snapshot.event == .advance)
+        guard joinsSession || (!joining && (beginsSession || followsCurrent)) else {
             // Notifications can coalesce while a screen is decoding. Never
             // apply a transition against a renderer from an older decision.
-            requestDisplayRestart()
+            if !joining { requestDisplayRestart() }
             deferredDisplaySnapshot = nil
             return
         }
@@ -985,10 +1147,11 @@ final class SnoopySaverView: ScreenSaverView {
         applyingDisplaySnapshot = true
         defer { applyingDisplaySnapshot = false }
         cancelPendingAdvance()
-        if displaySessionID != snapshot.sessionID {
+        if joining || displaySessionID != snapshot.sessionID {
             cleanCurrentPlayback()
             resetPlaybackSession()
             displaySessionID = snapshot.sessionID
+            displaySessionStartedAt = ProcessInfo.processInfo.systemUptime
         }
         displaySyncRevision = revision
         synchronizedContext = snapshot.context
@@ -1014,7 +1177,11 @@ final class SnoopySaverView: ScreenSaverView {
         hasPlayedInitialActiveScene = snapshot.hasPlayedInitialActiveScene
         holdingActiveFrameForIdleEntry = snapshot.holdingActiveFrameForIdleEntry
         switch snapshot.event {
-        case .advance: playNext()
+        case .advance:
+            joinVideoAnchor = joinAnchor
+            joinLayerAnchor = joining ? snapshot.layerAnchor : nil
+            defer { joinVideoAnchor = nil; joinLayerAnchor = nil }
+            playNext()
         case .idleEntry:
             guard playerLayer != nil else {
                 requestDisplayRestart()
@@ -1080,6 +1247,11 @@ final class SnoopySaverView: ScreenSaverView {
         (transitionPlayers + retiringTransitionPlayers).forEach { teardownPlayer($0) }
     }
 
+    private func finite(_ seconds: Double?) -> Double {
+        guard let seconds, seconds.isFinite else { return -1 }
+        return seconds
+    }
+
     /// Read by the host and smoke harness without retaining player objects.
     @objc var playbackDiagnostics: NSDictionary {
         let stats = decodedFrameCache.statistics
@@ -1093,6 +1265,14 @@ final class SnoopySaverView: ScreenSaverView {
             "unifiedDisplaysEnabled": usesUnifiedDisplays,
             "displaySyncRole": displayCoordinator.map { $0.isLeader ? "leader" : "follower" } ?? "independent",
             "displaySyncRevision": displaySyncRevision,
+            "displaySessionID": displayCoordinator == nil ? "" : displaySessionID,
+            "movieTime": playerLayer == nil && compositeVideoLayer == nil ? -1 : finite(player?.currentTime().seconds),
+            "backgroundTime": finite(backgroundVideoPlayer?.currentTime().seconds),
+            "visitorID": currentVisitorPlan?.plan.assetID ?? "",
+            "visitorTime": visitorPlayer.map { player in
+                Double(max(0, (currentVisitorPlan?.plan.media.urls.count ?? 0) - player.items().count)) * 1000
+                    + finite(player.currentTime().seconds)
+            } ?? -1,
             "displaySyncDirectory": displayCoordinator?.coordinationDirectory.path ?? "",
             "currentAssetID": currentAssetID ?? "",
             "powerSaving": stillMode,
@@ -1250,6 +1430,7 @@ final class SnoopySaverView: ScreenSaverView {
     ) {
         isPlaying = false
         currentAssetID = nil
+        alignedStartObservations.removeAll()
         watchdogWorkItem?.cancel()
         watchdogWorkItem = nil
         stopFrameDisplayLink()
@@ -1657,6 +1838,10 @@ final class SnoopySaverView: ScreenSaverView {
             case .activeScene(let asset):
                 kind = .video
                 started = startActiveVideo(asset, from: store, context: context)
+            case .activeSceneWithReveal(let asset, _) where joinVideoAnchor != nil:
+                // The Reveal is long over on the other displays.
+                kind = .video
+                started = startActiveVideo(asset, from: store, context: context)
             case .activeSceneWithReveal(let asset, let selection):
                 kind = .video
                 if startActiveVideo(asset, from: store, context: context) {
@@ -1970,7 +2155,7 @@ final class SnoopySaverView: ScreenSaverView {
         layer?.addSublayer(videoLayer)
         // Ahead of a Reveal the mounted IdleScene covers this movie until the
         // wipe starts; a first-frame still would only delay that start.
-        if !hasMountedNormalIdleSurface, let image = videoPlaceholderImage(at: url) {
+        if !hasMountedNormalIdleSurface, joinVideoAnchor == nil, let image = videoPlaceholderImage(at: url) {
             let placeholder = CALayer()
             placeholder.frame = videoLayer.frame
             placeholder.contents = image
@@ -2062,7 +2247,64 @@ final class SnoopySaverView: ScreenSaverView {
         NSLog("SnoopyTVScreenSaver: video %@ effectiveEnd=%@ duration=%@ fillFrame=%@ bounds=%@",
               selected.id, effectiveDescription, durationDescription,
               NSStringFromRect(videoLayer.frame), NSStringFromRect(bounds))
-        player.play()
+        if let anchor = joinVideoAnchor {
+            startJoinedVideo(player, anchor: anchor)
+        } else {
+            player.play()
+        }
+        return true
+    }
+
+    /// Starts the leader's running movie at the frame the leader shows.
+    private func startJoinedVideo(_ player: AVPlayer, anchor: ActiveVideoAnchor) {
+        let showAt = ProcessInfo.processInfo.systemUptime + 0.5
+        NSLog("SnoopyTVScreenSaver: joining running movie at %.3f", anchor.movieTime(at: showAt))
+        startAligned(player, at: anchor.movieTime(at: showAt), showingAt: showAt)
+    }
+
+    /// Shows `time` of the player's current item at `uptime`, as the leader
+    /// does; if that moment has passed, the frame the leader shows then.
+    /// Synchronized playback needs a player that is ready to play.
+    private func startAligned(_ player: AVPlayer, at time: TimeInterval, showingAt uptime: TimeInterval) {
+        guard player.status == .readyToPlay else {
+            var started = false
+            let observation = player.observe(\.status, options: [.new]) { [weak self, weak player] _, _ in
+                DispatchQueue.main.async {
+                    guard let self, let player, !started, player.status != .unknown else { return }
+                    started = true
+                    if player.status == .readyToPlay { self.startAligned(player, at: time, showingAt: uptime) }
+                }
+            }
+            alignedStartObservations.append(observation)
+            return
+        }
+        let start = CMTime(seconds: max(0, time), preferredTimescale: 600)
+        player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak player] _ in
+            DispatchQueue.main.async {
+                guard let player, player.status == .readyToPlay else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                let late = max(0, now + 0.15 - uptime)
+                player.automaticallyWaitsToMinimizeStalling = false
+                player.setRate(1, time: CMTime(seconds: max(0, time) + late, preferredTimescale: 600),
+                               atHostTime: CMClockGetTime(CMClockGetHostTimeClock())
+                                   + CMTime(seconds: max(0.15, uptime - now), preferredTimescale: 1_000_000))
+            }
+        }
+    }
+
+    private static func joinStartTime(_ anchor: ActiveVideoAnchor, lead: TimeInterval) -> CMTime {
+        CMTime(seconds: max(0, anchor.movieTime(at: ProcessInfo.processInfo.systemUptime + lead)),
+               preferredTimescale: 600)
+    }
+
+    /// Starts `player` at `start` when the leader's movie reaches it; false
+    /// if the leader is already past it.
+    private static func startJoined(_ player: AVPlayer, at start: CMTime, anchor: ActiveVideoAnchor) -> Bool {
+        let wait = start.seconds - anchor.movieTime(at: ProcessInfo.processInfo.systemUptime)
+        guard wait > 0.02, player.status == .readyToPlay else { return false }
+        player.automaticallyWaitsToMinimizeStalling = false
+        player.setRate(1, time: start, atHostTime: CMClockGetTime(CMClockGetHostTimeClock())
+            + CMTime(seconds: wait, preferredTimescale: 1_000_000))
         return true
     }
 
@@ -3025,13 +3267,32 @@ final class SnoopySaverView: ScreenSaverView {
         characterAnimationKind: CharacterAnimationKind? = nil
     ) -> Bool {
         guard !plan.urls.isEmpty, let seamlessItem = seamlessVideoItem(for: plan.urls) else { return false }
+        // A joining display starts the character where the leader has it.
+        let joinAnchor = joinVideoAnchor
+        var joinStart = joinAnchor.map { Self.joinStartTime($0, lead: 0.6) } ?? .zero
+        // The leader holds the character's last frame while a longer visitor
+        // finishes; show that frame instead of seeking past the end.
+        let compositeDuration = seamlessItem.asset.duration.seconds
+        let joinHoldsLastFrame = joinAnchor != nil && compositeDuration.isFinite
+            && joinStart.seconds > compositeDuration - 0.1
+        if joinHoldsLastFrame {
+            joinStart = CMTime(seconds: max(0, compositeDuration - 1.0 / 24), preferredTimescale: 600)
+        }
+        // A joining display shows the visitor the leader has on screen,
+        // wherever it came from; a decision's own visitor only starts when
+        // none is (the leader cannot start one over another).
+        let joinVisitor = joinLayerAnchor.flatMap { layers in layers.visitor.map { (layers, $0) } }
+        let visitor = joinVisitor?.1.plan ?? (joinAnchor == nil ? visitor : nil)
         let estimatedSeconds = estimatedDuration(of: plan.urls)
         let visitorSeconds = visitor.map { estimatedDuration(of: $0.media.urls) } ?? 0
         var visitorInstalled = false
         installCompositeBackdrop(backgroundImage: backgroundImage, backgroundVideo: backgroundVideo,
                                  backgroundSprite: backgroundSprite, palette: palette)
         if let visitor, visitor.isBackgroundPlane {
-            visitorInstalled = installVisitor(visitor, finishesPlayback: visitorSeconds > estimatedSeconds)
+            visitorInstalled = installVisitor(visitor,
+                                              finishesPlayback: joinVisitor?.1.finishesPlayback
+                                                  ?? (visitorSeconds > estimatedSeconds),
+                                              joining: joinVisitor)
         }
         self.foregroundSprite = plan.sprite
         let frame = compositeFrame(for: plan.sprite)
@@ -3065,7 +3326,7 @@ final class SnoopySaverView: ScreenSaverView {
         // AVAssetImageGenerator does not reproduce every HEVC-alpha first
         // frame exactly. It is safe for a cold start, but must never replace a
         // retained authored surface during an internal composite handoff.
-        if !isReplacingRetainedSurface, let image = videoPlaceholderImage(at: plan.urls[0]) {
+        if !isReplacingRetainedSurface, joinAnchor == nil, let image = videoPlaceholderImage(at: plan.urls[0]) {
             let placeholder = CALayer()
             placeholder.frame = host.bounds
             placeholder.contents = image
@@ -3076,9 +3337,13 @@ final class SnoopySaverView: ScreenSaverView {
         }
         keepRetiringPlaybackSurfaceAbove(host)
         if let visitor, !visitor.isBackgroundPlane {
-            visitorInstalled = installVisitor(visitor, finishesPlayback: visitorSeconds > estimatedSeconds)
+            visitorInstalled = installVisitor(visitor,
+                                              finishesPlayback: joinVisitor?.1.finishesPlayback
+                                                  ?? (visitorSeconds > estimatedSeconds),
+                                              joining: joinVisitor)
         }
-        let visitorControlsCompletion = visitorInstalled && visitorSeconds > estimatedSeconds
+        let visitorControlsCompletion = visitorInstalled
+            && (joinVisitor?.1.finishesPlayback ?? (visitorSeconds > estimatedSeconds))
         // Foreground visitors are installed after the incoming character host.
         // Re-establish the retained character/reveal directly above the
         // incoming host while leaving foreground visitors above both.
@@ -3182,7 +3447,15 @@ final class SnoopySaverView: ScreenSaverView {
                 self.sessionState.recordCharacterAnimation(characterAnimationKind, duration: estimatedSeconds)
             }
             self.installWatchdog(defaultSeconds: max(estimatedSeconds, visitorSeconds) + 3)
-            queue.play()
+            if joinHoldsLastFrame {
+                NSLog("SnoopyTVScreenSaver: joined on the held last frame of %@", assetID)
+            } else if let joinAnchor, !Self.startJoined(queue, at: joinStart, anchor: joinAnchor) {
+                // Prepared too slowly: catch up with the leader.
+                let showAt = ProcessInfo.processInfo.systemUptime + 0.3
+                self.startAligned(queue, at: joinAnchor.movieTime(at: showAt), showingAt: showAt)
+            } else if joinAnchor == nil {
+                queue.play()
+            }
             NSLog("SnoopyTVScreenSaver: composite surface committed %@ time=%.3f",
                   assetID, queue.currentTime().seconds)
         }
@@ -3213,7 +3486,7 @@ final class SnoopySaverView: ScreenSaverView {
                 switch player.status {
                 case .readyToPlay:
                     didBeginPreroll = true
-                    queue.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+                    queue.seek(to: joinStart, toleranceBefore: .zero, toleranceAfter: .zero)
                     queue.preroll(atRate: 1) { succeeded in
                         DispatchQueue.main.async {
                             if succeeded {
@@ -3358,9 +3631,28 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     @discardableResult
-    private func installVisitor(_ visitor: VisitorPlaybackPlan, finishesPlayback: Bool) -> Bool {
+    private func installVisitor(_ visitor: VisitorPlaybackPlan, finishesPlayback: Bool,
+                                joining join: (layers: LayerAnchor, visitor: VisitorAnchor)? = nil) -> Bool {
         guard visitorPlayer == nil else { return false }
-        let items = visitor.media.urls.map(soundItem(for:))
+        // A joining display starts the leader's visitor at the piece and
+        // time the leader shows when this one is ready.
+        var firstIndex = 0
+        var joinStart: (time: TimeInterval, uptime: TimeInterval)?
+        if let join {
+            let showAt = ProcessInfo.processInfo.systemUptime + 0.6
+            var index = join.visitor.itemIndex
+            var time = join.visitor.itemTime + showAt - join.layers.uptime
+            while index < visitor.media.urls.count {
+                let duration = mediaDuration(of: visitor.media.urls[index])
+                guard duration.isFinite, duration > 0, time >= duration else { break }
+                time -= duration
+                index += 1
+            }
+            guard index < visitor.media.urls.count else { return false }
+            firstIndex = index
+            joinStart = (time, showAt)
+        }
+        let items = visitor.media.urls[firstIndex...].map(soundItem(for:))
         guard !items.isEmpty else { return false }
         let queue = AVQueuePlayer(items: items)
         queue.actionAtItemEnd = .advance
@@ -3377,7 +3669,7 @@ final class SnoopySaverView: ScreenSaverView {
         videoLayer.videoGravity = .resize
         videoLayer.backgroundColor = NSColor.clear.cgColor
         host.layer?.addSublayer(videoLayer)
-        if let image = videoPlaceholderImage(at: visitor.media.urls[0]) {
+        if joinStart == nil, let image = videoPlaceholderImage(at: visitor.media.urls[0]) {
             let placeholder = CALayer()
             placeholder.frame = host.bounds
             placeholder.contents = image
@@ -3406,19 +3698,25 @@ final class SnoopySaverView: ScreenSaverView {
         visitorSprite = visitor.media.sprite
         visitorIgnoresSceneOffset = visitor.ignoresSceneOffset || visitor.isFullscreenEffect
         visitorIsFullscreenEffect = visitor.isFullscreenEffect
+        currentVisitorPlan = (visitor, finishesPlayback)
         if let last = items.last {
             visitorEndObserver = NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemDidPlayToEndTime, object: last, queue: .main
             ) { [weak self] _ in
                 guard let self else { return }
+                // Its queue is empty now; a player left behind would keep
+                // every later visitor of this IdleScene from starting.
+                self.removeVisitorPlayback()
                 if finishesPlayback {
                     self.finishCurrentPlayback("visitor duration completed")
-                } else {
-                    self.removeVisitorPlayback()
                 }
             }
         }
-        queue.play()
+        if let joinStart {
+            startAligned(queue, at: joinStart.time, showingAt: joinStart.uptime)
+        } else {
+            queue.play()
+        }
         if ProcessInfo.processInfo.environment["SNOOPY_FORCE_VISITOR_ID"] == nil,
            nextVisitorScheduleIndex < visitorScheduleTimes.count {
             let elapsed = idleSceneStartedAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0
@@ -3448,6 +3746,7 @@ final class SnoopySaverView: ScreenSaverView {
         visitorSprite = nil
         visitorIgnoresSceneOffset = false
         visitorIsFullscreenEffect = false
+        currentVisitorPlan = nil
     }
 
     private func installCompositeBackdrop(
@@ -3523,7 +3822,21 @@ final class SnoopySaverView: ScreenSaverView {
             backgroundVideoLayer = videoLayer
             backgroundVideoPlayer = queue
             backgroundVideoLooper = looper
-            queue.play()
+            // Its length is read only for a joining display.
+            if let anchor = joinLayerAnchor, anchor.backgroundPath == backgroundVideo.path,
+               let time = anchor.backgroundTime, case let loop = mediaDuration(of: backgroundVideo),
+               loop.isFinite, loop > 1 {
+                // In the leader's phase of the loop.
+                let showAt = ProcessInfo.processInfo.systemUptime + 0.6
+                let phase = (time + showAt - anchor.uptime).truncatingRemainder(dividingBy: loop)
+                if phase < loop - 0.8 {
+                    startAligned(queue, at: phase, showingAt: showAt)
+                } else {
+                    startAligned(queue, at: 0, showingAt: showAt + loop - phase)
+                }
+            } else {
+                queue.play()
+            }
         }
         if let backgroundImage,
            let cgImage = idleBackdropCGImage(at: backgroundImage, maxPixelSize: maximumPixelSize(for: backgroundSprite)) {

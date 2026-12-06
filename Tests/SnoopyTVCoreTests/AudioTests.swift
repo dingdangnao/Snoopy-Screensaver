@@ -703,8 +703,9 @@ final class AudioTests: XCTestCase {
         XCTAssertFalse(scorer.matchesEveryKind(chickadee, context: context("evening", "summer")))
         XCTAssertFalse(scorer.matchesEveryKind(chickadee, context: context("morning", "winter")))
         XCTAssertFalse(scorer.matchesEveryKind(chickadee, context: context(nil, "summer")))
-        // The ordinary scorer accepts any single matching entry.
-        XCTAssertNotNil(scorer.relevanceScore(chickadee, context: context("evening", "summer")))
+        // The ordinary scorer combines kinds the same way.
+        XCTAssertNil(scorer.relevanceScore(chickadee, context: context("evening", "summer")))
+        XCTAssertNotNil(scorer.relevanceScore(chickadee, context: context("morning", "summer")))
 
         XCTAssertFalse(scorer.matchesEveryKind(chickadee, context: context("morning", "summer", at: "woodlands")))
         XCTAssertFalse(scorer.matchesEveryKind(chickadee, context: context("morning", "summer", at: "publicPark")))

@@ -77,10 +77,24 @@ enum UnifiedDisplaysSmoke {
                     && !self.string(values[0], "displaySyncRevision").isEmpty
             }
 
+            // A display connected to a running session joins at the next
+            // scene; the first display keeps playing what it shows.
+            try wait("session-established", stableFor: 5.5) { values in
+                self.isPlaying(values[0]) && self.string(values[0], "displaySyncRole") == "leader"
+            }
+            let session = string(values()[0], "displaySessionID")
+            let activeAsset = string(values()[0], "currentAssetID")
             try addView(size: NSSize(width: 480, height: 360), title: "Snoopy · Display 2")
             views[1].startAnimation()
-            try wait("late-join-active") { self.matching($0) && self.string($0[0], "idleSceneID").isEmpty }
-            try capture("01-active")
+            // Connected during an ActiveScene movie, it starts that movie
+            // where the first display is.
+            try wait("late-join-running-movie", stableFor: 1) { values in
+                self.matching(values) && self.string(values[0], "currentAssetID") == activeAsset
+                    && self.movieOffset(values) < 0.1
+            }
+            print(String(format: "movie offset %.3f s", movieOffset(values())))
+            try capture("01-joined-movie")
+            try requireSession(session, on: 0)
             try wait("shared-idle") { values in
                 let idleID = self.string(values[0], "idleSceneID")
                 return self.matching(values) && !idleID.isEmpty
@@ -97,9 +111,22 @@ enum UnifiedDisplaysSmoke {
             try wait("follower-stopped", stableFor: 0.25) { values in
                 (values[follower]["stopped"] as? Bool) == true && self.isPlaying(values[leader])
             }
+            // Reconnected during a composited character, it starts that
+            // character where the leader has it.
+            let rejoinAsset = string(values()[leader], "currentAssetID")
+            let rejoinBegan = Date()
             views[follower].startAnimation()
             try wait("follower-restarted") { self.matching($0) }
+            print(String(format: "rejoined after %.2f s, same character %@, movie offset %.3f s",
+                         Date().timeIntervalSince(rejoinBegan),
+                         string(values()[leader], "currentAssetID") == rejoinAsset ? "yes" : "no",
+                         movieOffset(values())))
+            try wait("rejoined-layers-settle", stableFor: 1) { self.matching($0) }
+            let layers = values()
+            print("background", layers.map { $0["backgroundTime"] ?? "" },
+                  "visitor", layers.map { "\(self.string($0, "visitorID")) \($0["visitorTime"] ?? "")" })
             try capture("03-follower-restarted")
+            try requireSession(session, on: leader)
 
             views[leader].stopAnimation()
             try wait("leader-failover") { values in
@@ -113,9 +140,11 @@ enum UnifiedDisplaysSmoke {
                     && self.isPlaying(values[follower])
                     && self.string(values[follower], "displaySyncRevision") != revisionAfterFailover
             }
+            try requireSession(session, on: follower)
             views[leader].startAnimation()
             try wait("former-leader-rejoined") { self.matching($0) }
             try capture("04-failover-rejoined")
+            try requireSession(session, on: follower)
 
             setUnified(false)
             try wait("unification-disabled") { values in
@@ -126,6 +155,20 @@ enum UnifiedDisplaysSmoke {
                 }
             }
             try capture("05-independent")
+        }
+
+        func movieOffset(_ values: [[String: Any]]) -> Double {
+            let times = values.map { $0["movieTime"] as? Double ?? -1 }
+            guard times.count == 2, times.allSatisfy({ $0 >= 0 }) else { return .infinity }
+            return abs(times[0] - times[1])
+        }
+
+        /// Joining, leaving and failover must not restart the running session.
+        func requireSession(_ session: String, on index: Int) throws {
+            let current = string(values()[index], "displaySessionID")
+            guard !session.isEmpty, current == session else {
+                throw failure("display \(index + 1) restarted the session: \(session) -> \(current)")
+            }
         }
 
         func setUnified(_ enabled: Bool) {
@@ -173,7 +216,7 @@ enum UnifiedDisplaysSmoke {
                   values.allSatisfy({ ($0["unifiedDisplaysEnabled"] as? Bool) == true }),
                   Set(values.map { string($0, "displaySyncRole") }) == Set(["leader", "follower"]),
                   !string(values[0], "displaySyncRevision").isEmpty else { return false }
-            return ["displaySyncRevision", "currentAssetID", "idleSceneID", "paletteID"].allSatisfy {
+            return ["displaySyncRevision", "displaySessionID", "currentAssetID", "idleSceneID", "paletteID"].allSatisfy {
                 string(values[0], $0) == string(values[1], $0)
             }
         }

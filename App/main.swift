@@ -270,10 +270,11 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             $0.matches(provider: SnoopyPreferences.weatherProvider, location: location,
                        configurationIdentifier: SnoopyPreferences.weatherConfigurationIdentifier) ? $0 : nil
         }
-        // Place, weather and update time only while weather is on and a place
-        // is known (located with permission, or a city entered); otherwise
-        // the menu starts with its commands.
-        if SnoopyPreferences.weatherEnabled, let location {
+        // Place, weather and update time only while weather is on, a place
+        // is known (located with permission, or a city entered) and the API
+        // Key needs nothing; otherwise the menu starts with its commands.
+        let weatherStatus = SnoopyPreferences.weatherStatusMessage
+        if SnoopyPreferences.weatherEnabled, let location, !SnoopyWeatherStatus.needsCredentials(weatherStatus) {
             let conditions = Array(Set(snapshot?.schedulingConditions(at: .now).map(Self.conditionTitle) ?? [])).sorted().joined(separator: L("、"))
             let weatherText = conditions.isEmpty ? L("暂无天气") : conditions
             let time = snapshot.map { DateFormatter.localizedString(from: $0.fetchedAt ?? $0.observedAt, dateStyle: .short, timeStyle: .short) } ?? L("未更新")
@@ -284,9 +285,8 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 menu.addItem(item)
             }
         }
-        let weatherStatus = SnoopyPreferences.weatherStatusMessage
         if SnoopyPreferences.weatherEnabled, SnoopyWeatherStatus.reportsProblem(weatherStatus) {
-            let item = NSMenuItem(title: String(format: L("更新状态：%@"), weatherStatus.localized), action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: weatherStatus.localized, action: nil, keyEquivalent: "")
             item.isEnabled = false
             menu.addItem(item)
         }

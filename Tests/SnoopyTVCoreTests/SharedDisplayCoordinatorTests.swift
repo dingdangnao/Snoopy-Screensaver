@@ -87,6 +87,107 @@ final class SharedDisplayCoordinatorTests: XCTestCase {
         }
     }
 
+    func testMainDisplayLeadsEvenWhenAnotherDisplayStartsFirst() throws {
+        try temporary { directory in
+            let external = try SharedDisplayCoordinator(directory: directory, group: "wallpaper",
+                                                        prefersLeadership: false, leadershipDelay: 60)
+            defer { external.stop() }
+            XCTAssertFalse(external.isLeader)
+            XCTAssertNil(try external.poll())
+            XCTAssertFalse(external.isLeader, "It leaves the lead to the main display for a while")
+
+            let main = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            defer { main.stop() }
+            XCTAssertTrue(main.isLeader)
+            let update = try XCTUnwrap(main.poll())
+            XCTAssertTrue(update.restartRequested)
+            XCTAssertTrue(update.tookLeadership)
+            let revision = try main.publish(Data("together".utf8))
+            XCTAssertEqual(try external.poll()?.revision, revision)
+        }
+    }
+
+    func testDisplayWithoutPreferenceLeadsWhenNoneElseDoes() throws {
+        try temporary { directory in
+            let external = try SharedDisplayCoordinator(directory: directory, group: "wallpaper",
+                                                        prefersLeadership: false, leadershipDelay: 0.05)
+            defer { external.stop() }
+            XCTAssertFalse(external.isLeader)
+            Thread.sleep(forTimeInterval: 0.1)
+            let update = try XCTUnwrap(external.poll())
+            XCTAssertTrue(external.isLeader)
+            XCTAssertTrue(update.tookLeadership)
+        }
+    }
+
+    func testLeaderCanLetADisplayJoinWithoutRestarting() throws {
+        try temporary { directory in
+            let leader = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            let follower = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            defer { leader.stop(); follower.stop() }
+            _ = try leader.poll()
+            let current = try leader.publish(Data("current scene".utf8))
+            XCTAssertEqual(try follower.poll()?.revision, current)
+
+            let joiner = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            defer { joiner.stop() }
+            let update = try XCTUnwrap(leader.poll(restartingSession: false))
+            XCTAssertTrue(update.restartRequested)
+            XCTAssertFalse(update.tookLeadership)
+            XCTAssertFalse(joiner.hasPendingRestartRequest())
+            XCTAssertEqual(try joiner.poll()?.revision, current,
+                           "The running decision stays; the joiner skips it by its time")
+            XCTAssertNil(try follower.poll(), "Others are not disturbed")
+
+            let next = try leader.publish(Data("next scene".utf8))
+            XCTAssertEqual(try follower.poll()?.revision, next)
+            XCTAssertEqual(try joiner.poll()?.revision, next)
+        }
+    }
+
+    func testAmendedDecisionIsDeliveredAgainUnderItsRevision() throws {
+        try temporary { directory in
+            let leader = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            let follower = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            defer { leader.stop(); follower.stop() }
+            _ = try leader.poll()
+            let revision = try leader.publish(Data("movie".utf8))
+            XCTAssertEqual(try follower.poll()?.revision, revision)
+            try leader.amend(Data("movie at 12s".utf8))
+            let amended = try XCTUnwrap(follower.poll(), "A display waiting to join needs the amendment")
+            XCTAssertEqual(amended.revision, revision, "It is not a new decision")
+            XCTAssertEqual(amended.payload, Data("movie at 12s".utf8))
+            XCTAssertNil(try follower.poll())
+
+            let joiner = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            defer { joiner.stop() }
+            _ = try leader.poll(restartingSession: false)
+            try leader.amend(Data("movie at 13s".utf8))
+            let update = try XCTUnwrap(joiner.poll())
+            XCTAssertEqual(update.revision, revision)
+            XCTAssertEqual(update.payload, Data("movie at 13s".utf8))
+            XCTAssertNoThrow(try follower.amend(Data()), "Only the leader writes; others are ignored")
+            XCTAssertNil(try joiner.poll())
+        }
+    }
+
+    func testFollowerTakingOverIsToldItTookTheLead() throws {
+        try temporary { directory in
+            let leader = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            let follower = try SharedDisplayCoordinator(directory: directory, group: "wallpaper",
+                                                        prefersLeadership: false, leadershipDelay: 0)
+            defer { follower.stop() }
+            _ = try leader.poll()
+            try leader.publish(Data("scene".utf8))
+            XCTAssertNotNil(try follower.poll())
+            leader.stop()
+            let update = try XCTUnwrap(follower.poll(restartingSession: false))
+            XCTAssertTrue(update.isLeader)
+            XCTAssertTrue(update.tookLeadership)
+            XCTAssertNil(try follower.poll(restartingSession: false))
+        }
+    }
+
     func testFollowerCanRenewARestartItMissed() throws {
         try temporary { directory in
             let leader = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")

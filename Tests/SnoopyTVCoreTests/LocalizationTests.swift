@@ -234,6 +234,24 @@ final class LocalizationTests: XCTestCase {
                       .legacyStatus("已更新 · 10:00"), .legacyStatus("彩云天气 · 更新中")] {
             XCTAssertFalse(SnoopyWeatherStatus.reportsProblem(quiet), quiet.source)
         }
+        // The menu leaves the weather out while the key has to be entered again.
+        for provider in [SnoopyWeatherProvider.qweather, .caiyun] {
+            for error in [SnoopyWeatherError.missingKey, .authorization, .invalidHost, .credentialAccess(status: -25308),
+                          .credentialSave(status: -25299), .requestRejected(status: 401, reason: .authentication),
+                          .requestRejected(status: 403, reason: .host)] {
+                let status = SnoopyWeatherStatus.failed(provider, error.localizedMessage)
+                XCTAssertTrue(SnoopyWeatherStatus.needsCredentials(status), status.source)
+                XCTAssertTrue(SnoopyWeatherStatus.reportsProblem(status), status.source)
+            }
+            for error in [SnoopyWeatherError.rateLimited(retryAfter: nil), .invalidResponse,
+                          .requestRejected(status: 503, reason: .unavailable)] {
+                XCTAssertFalse(SnoopyWeatherStatus.needsCredentials(SnoopyWeatherStatus.failed(provider, error.localizedMessage)))
+            }
+        }
+        XCTAssertTrue(SnoopyWeatherStatus.needsCredentials(.legacyStatus("和风天气 · 请填写 API Key")))
+        XCTAssertFalse(SnoopyWeatherStatus.needsCredentials(updated))
+        XCTAssertFalse(SnoopyWeatherStatus.needsCredentials(SnoopyWeatherStatus.notUpdated))
+
         // A percent sign in text that is shown as written is not a format.
         XCTAssertEqual(SnoopyLocalizedMessage.verbatim("100% %@").source, "100% %@")
         XCTAssertEqual(SnoopyLocalizedMessage.legacyStatus("50% · %d").source, "50% · %d")

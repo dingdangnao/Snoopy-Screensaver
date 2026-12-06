@@ -36,14 +36,11 @@ public struct RelevancyScorer: Sendable {
                 score += dependencyBoost(asset, context: context)
                 return score
             }
-            var matching = false
-            for candidate in info {
-                if let clauses = candidate.objectValue, matches(clauses, context: context) {
-                    matching = true
-                    score = max(score, specificity(clauses))
-                }
-            }
-            if !matching { return nil }
+            // Entries of one kind are alternatives; kinds combine. A moon
+            // visitor tagged evening/lateNight and moonFull needs one of the
+            // two times and the full moon, not either at any hour.
+            guard let matched = bestMatchPerKind(info, context: context) else { return nil }
+            score = matched
         }
         score += dependencyBoost(asset, context: context)
         return score
@@ -59,13 +56,22 @@ public struct RelevancyScorer: Sendable {
               dependenciesMatch(asset, context: context),
               exclusionsMatch(asset, context: context) else { return false }
         guard case .array(let info)? = asset.relevancyData?.objectValue?["info"] else { return true }
-        var matchedByKind: [String: Bool] = [:]
+        return bestMatchPerKind(info, context: context) != nil
+    }
+
+    /// Groups entries by the kinds of condition they name. Every kind needs
+    /// one matching entry; returns the most specific match, or nil.
+    private func bestMatchPerKind(_ info: [JSONValue], context: SelectionContext) -> Int? {
+        // -1 marks a kind none of whose entries match.
+        var bestByKind: [String: Int] = [:]
         for candidate in info {
             guard let clauses = candidate.objectValue, !clauses.isEmpty else { continue }
             let kind = clauses.keys.sorted().joined(separator: "+")
-            matchedByKind[kind] = (matchedByKind[kind] ?? false) || matches(clauses, context: context)
+            let match = matches(clauses, context: context) ? specificity(clauses) : -1
+            bestByKind[kind] = max(bestByKind[kind] ?? -1, match)
         }
-        return matchedByKind.values.allSatisfy { $0 }
+        guard bestByKind.values.allSatisfy({ $0 >= 0 }) else { return nil }
+        return bestByKind.values.max() ?? 0
     }
 
     private func matches(_ clauses: [String: JSONValue], context: SelectionContext) -> Bool {

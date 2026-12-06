@@ -200,6 +200,45 @@ final class SelectionTests: XCTestCase {
         ))
     }
 
+    func testMoonVisitorNeedsItsTimeOfDayAndPhase() {
+        // 102_VI015 as authored: evening or late night, and a crescent moon.
+        let crescent = AssetRecord(
+            id: "crescent", metadataType: "sceneVisitor",
+            relevancyData: .object(["info": .array([
+                .object(["timeOfDay": .object(["timeOfDay": .string("evening")])]),
+                .object(["timeOfDay": .object(["timeOfDay": .string("lateNight")])]),
+                .object(["weather": .object(["condition": .string("moonWaningCrescent")])]),
+                .object(["weather": .object(["condition": .string("moonWaxingCrescent")])])
+            ])])
+        )
+        let scorer = RelevancyScorer()
+        XCTAssertNil(scorer.relevanceScore(crescent, context: SelectionContext(
+            timeOfDay: "afternoon", moonPhases: ["moonWaningCrescent"])))
+        XCTAssertNil(scorer.relevanceScore(crescent, context: SelectionContext(
+            timeOfDay: "evening", moonPhases: ["moonFull"])))
+        XCTAssertEqual(scorer.relevanceScore(crescent, context: SelectionContext(
+            timeOfDay: "lateNight", moonPhases: ["moonWaningCrescent"])), 50)
+    }
+
+    func testWeatherPaletteNeedsItsWeatherAndTimeOfDay() {
+        // ScenePalette_Cloudy_Day as authored.
+        let cloudyDay = AssetRecord(
+            id: "cloudy-day", metadataType: "scenePalette",
+            relevancyData: .object(["info": .array([
+                .object(["weather": .object(["condition": .string("cloudy")])]),
+                .object(["timeOfDay": .object(["timeOfDay": .string("morning")])]),
+                .object(["timeOfDay": .object(["timeOfDay": .string("afternoon")])])
+            ])])
+        )
+        let scorer = RelevancyScorer()
+        XCTAssertNil(scorer.relevanceScore(cloudyDay, context: SelectionContext(
+            timeOfDay: "morning", weatherConditions: ["sunny"])))
+        XCTAssertNil(scorer.relevanceScore(cloudyDay, context: SelectionContext(
+            timeOfDay: "lateNight", weatherConditions: ["cloudy"])))
+        XCTAssertNotNil(scorer.relevanceScore(cloudyDay, context: SelectionContext(
+            timeOfDay: "afternoon", weatherConditions: ["cloudy"])))
+    }
+
     func testCategoryDependencyRequiresMatchingActiveVisitorAndWeather() {
         let dependent = AssetRecord(
             id: "rain-companion", metadataType: "characterMoment",

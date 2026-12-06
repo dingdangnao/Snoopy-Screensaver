@@ -353,7 +353,7 @@ enum SettingsLayoutSmoke {
               let project = headerViews.first(where: { $0.identifier?.rawValue == "settings.github" }) as? NSButton else {
             throw failure("\(name): header title, version or project link is absent")
         }
-        let expectedVersion = ProcessInfo.processInfo.environment["SNOOPY_SMOKE_EXPECTED_VERSION"] ?? "2.0.008"
+        let expectedVersion = ProcessInfo.processInfo.environment["SNOOPY_SMOKE_EXPECTED_VERSION"] ?? "2.0.009"
         try require(title.stringValue == "Snoopy ScreenSaver", "\(name): product title spelling differs from the requested title")
         try require(version.stringValue == "v" + expectedVersion, "\(name): displayed version is incorrect")
         // AppKit may retain its default internal cell title for an image-only

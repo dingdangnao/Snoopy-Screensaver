@@ -107,7 +107,6 @@
 /* Shown after "Last Updated:" */
 "未更新" = "Never";
 /* %@ is a weather status line that reports a problem */
-"更新状态：%@" = "Status: %@";
 /* Turns the live wallpaper on */
 "开始 Snoopy 壁纸" = "Start Snoopy Wallpaper";
 /* Turns the live wallpaper off */

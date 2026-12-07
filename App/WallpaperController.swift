@@ -34,13 +34,14 @@ final class WallpaperController {
     private var coveredPlayback: CoveredPlayback?
     private var saverHasCoveredDesktop = false
     private var coveredTimeout: DispatchWorkItem?
-    /// On battery or in Low Power Mode, with the setting on, every display
-    /// shows still scenes instead of animation.
+    /// On a Mac with a battery: on battery or in Low Power Mode, with the
+    /// setting on, every display shows still scenes instead of animation.
+    private var hasBattery = true
     private var onBattery = false
     private var lowPowerMode = false
     private var powerSourceLoop: CFRunLoopSource?
     private var powerSaving: Bool {
-        SnoopyPreferences.wallpaperPowerSavingOnBattery && (onBattery || lowPowerMode)
+        SnoopyPreferences.wallpaperPowerSavingOnBattery && hasBattery && (onBattery || lowPowerMode)
     }
     private var timeline: [String] = []
     private(set) var enabled = false
@@ -120,6 +121,7 @@ final class WallpaperController {
     private func refreshPowerState() {
         let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
         let source = info.flatMap { IOPSGetProvidingPowerSourceType($0)?.takeUnretainedValue() as String? }
+        hasBattery = SnoopyPreferences.hasInternalBattery
         onBattery = source == kIOPSBatteryPowerValue
         lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
     }
@@ -210,6 +212,7 @@ final class WallpaperController {
             "sessionActive": sessionActive,
             "screenSaverActive": screenSaverActive,
             "coveredPlayback": coveredPlayback.map { "\($0)" } ?? "",
+            "hasBattery": hasBattery,
             "onBattery": onBattery,
             "lowPowerMode": lowPowerMode,
             "powerSaving": powerSaving,

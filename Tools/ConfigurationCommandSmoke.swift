@@ -4,14 +4,17 @@ import Foundation
 /// Compile with core sources and SnoopyConfigurationController only.
 /// Do not compile CompanionBridge: this in-memory substitute prevents all
 /// runtime commands, credential persistence, network and companion launches.
+/// Settings apply as they change; every command is recorded together with
+/// the preferences as they were when it was sent.
 @MainActor
 enum SnoopyCompanionBridge {
     static var applicationURL: URL? { nil }
     static let stateNotification = Notification.Name("com.dingdangnao.snoopy.test.command-smoke")
-    static var commands: [String] = []
-    static var credentialProviders: [String] = []
-    static var receivedOnlyDummyCredentials = true
+    /// Commands ("command:refresh"), credential saves ("store:caiyun") and
+    /// sound announcements ("sound"), in the order they happened.
+    static var events: [String] = []
     static var preferenceSnapshots: [[String: Any]] = []
+    static var receivedOnlyDummyCredentials = true
     static var credentialReadResults: [String: Bool] = [:]
     static var credentialReadDelays: [String: TimeInterval] = [:]
     static var credentialReadQueries: [String] = []
@@ -20,9 +23,14 @@ enum SnoopyCompanionBridge {
     static var credentialStoreAttempts = 0
     static var lastStoredKeyByProvider: [String: String] = [:]
 
+    static var commands: [String] {
+        events.filter { $0.hasPrefix("command:") }.map { String($0.dropFirst("command:".count)) }
+    }
+
     static func setUsage(id: String, active: Bool, kind: String) {}
     static func openAssetDirectory() {}
     static func openSettings(completion: @escaping (Bool) -> Void) { completion(false) }
+    static func postSoundSettingsChanged() { events.append("sound") }
     static func credentialIsReadable(provider: String) async throws -> Bool {
         credentialReadQueries.append(provider)
         let readable = credentialReadResults[provider] ?? false
@@ -42,16 +50,20 @@ enum SnoopyCompanionBridge {
         receivedOnlyDummyCredentials = receivedOnlyDummyCredentials && (
             (provider == SnoopyWeatherProvider.caiyun.rawValue && key == "dummy-A") ||
             (provider == SnoopyWeatherProvider.qweather.rawValue && key == "dummy-B"))
+        // A real save takes a moment; a command sent meanwhile must wait for it.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { continuation.resume() }
+        }
         if failCredentialStore {
             throw NSError(domain: "ConfigurationCommandSmoke", code: 2,
                           userInfo: [NSLocalizedDescriptionKey: "测试保存失败"])
         }
-        credentialProviders.append(provider)
+        events.append("store:\(provider)")
         lastStoredKeyByProvider[provider] = key
         credentialReadResults[provider] = true
     }
     static func send(command: String) {
-        commands.append(command)
+        events.append("command:\(command)")
         // Capture at dispatch, so the test detects commands preceding settings.
         preferenceSnapshots.append([
             "enabled": SnoopyPreferences.weatherEnabled,
@@ -68,6 +80,18 @@ enum SnoopyCompanionBridge {
             "volume": SnoopyPreferences.soundVolume,
         ])
     }
+}
+
+/// What System Settings shows; nothing here opens it.
+@MainActor
+enum SnoopySystemWallpaper {
+    struct Selection {
+        var desktop = false
+        var screenSaver = false
+    }
+    static var selection = Selection()
+    static func openSettings() {}
+    static func openScreenSaverSettings() {}
 }
 
 @main
@@ -90,13 +114,19 @@ enum ConfigurationCommandSmoke {
         let controls = descendants(of: content).compactMap { $0 as? NSControl }
         func button(_ title: String) throws -> NSButton {
             guard let value = controls.compactMap({ $0 as? NSButton }).first(where: { $0.title == title }) else {
-                throw failure("missing expected button")
+                throw failure("missing expected button: \(title)")
             }
             return value
         }
-        let enabled = try button("天气联动"), autoLocation = try button("跟随系统位置")
-        let menu = try button("显示菜单栏图标"), wallpaper = try button("动态桌面")
-        let unified = try button("统一显示器"), refresh = try button("更新天气"), locate = try button("获取位置")
+        func toggle(_ title: String) throws -> NSSwitch {
+            guard let value = controls.compactMap({ $0 as? NSSwitch }).first(where: { $0.accessibilityLabel() == title }) else {
+                throw failure("missing expected switch: \(title)")
+            }
+            return value
+        }
+        let enabled = try toggle("天气联动"), autoLocation = try toggle("跟随系统位置")
+        let menu = try toggle("显示菜单栏图标"), wallpaper = try toggle("动态桌面"), unified = try toggle("统一显示器")
+        let refresh = try button("更新天气"), locate = try button("获取位置"), done = try button("完成")
         guard let provider = controls.compactMap({ $0 as? NSPopUpButton }).first(where: {
             $0.itemTitles == SnoopyWeatherProvider.allCases.map(\.title)
         }), let frequency = controls.compactMap({ $0 as? NSPopUpButton }).first(where: {
@@ -104,85 +134,129 @@ enum ConfigurationCommandSmoke {
         }), let key = controls.compactMap({ $0 as? NSSecureTextField }).first,
         let host = controls.compactMap({ $0 as? NSTextField }).first(where: { $0.placeholderString == "xxxxxxxx.qweatherapi.com" }),
         let city = controls.compactMap({ $0 as? NSTextField }).first(where: { $0.placeholderString == "城市" }),
-        let saverSound = controls.first(where: { $0.identifier?.rawValue == "settings.sound.screenSaver" }) as? NSButton,
-        let wallpaperSound = controls.first(where: { $0.identifier?.rawValue == "settings.sound.wallpaper" }) as? NSButton,
+        let saverSound = controls.first(where: { $0.identifier?.rawValue == "settings.sound.screenSaver" }) as? NSSwitch,
+        let wallpaperSound = controls.first(where: { $0.identifier?.rawValue == "settings.sound.wallpaper" }) as? NSSwitch,
         let volume = controls.first(where: { $0.identifier?.rawValue == "settings.sound.volume" }) as? NSSlider else {
             throw failure("missing expected input controls")
         }
+        // Shown without activating: typing in another app stays there.
         window.makeKeyAndOrderFront(nil)
         run(0.2)
         try awaitReady(content)
-        try require(saverSound.state == .on && wallpaperSound.state == .off && volume.doubleValue == 1
-                    && saverSound.isEnabled && !wallpaperSound.isEnabled && volume.isEnabled,
-                    "untouched sound settings did not load their defaults")
-        enabled.state = .on
-        try perform(enabled)
-        autoLocation.state = .off
-        try perform(autoLocation)
+        try require(saverSound.state == .off && wallpaperSound.state == .off && volume.doubleValue == 1
+                    && menu.state == .on && wallpaper.state == .off && unified.state == .on,
+                    "untouched settings did not load their defaults")
+        try require(SnoopyCompanionBridge.commands.isEmpty, "opening the settings sent a command")
+
+        var passed: [String] = []
+        var last: [String: Any] { SnoopyCompanionBridge.preferenceSnapshots.last ?? [:] }
+        func events(since count: Int) -> [String] { Array(SnoopyCompanionBridge.events.dropFirst(count)) }
+        /// Runs `change` and waits until exactly `expected` has happened since.
+        func expect(_ expected: [String], inAnyOrder: Bool = false, _ message: String, after change: () throws -> Void) throws {
+            let before = SnoopyCompanionBridge.events.count
+            try change()
+            try awaitCondition("\(message): \(events(since: before)) instead of \(expected)") { events(since: before).count >= expected.count }
+            run(0.25)
+            let happened = events(since: before)
+            try require(inAnyOrder ? happened.sorted() == expected.sorted() : happened == expected,
+                        "\(message): \(happened) instead of \(expected)")
+        }
+
+        // Display and sound switches.
+        let display = ["command:displayPreferencesChanged", "sound"]
+        try expect(display, "hiding the menu bar icon") { menu.state = .off; try perform(menu) }
+        try require(last["menu"] as? Bool == false, "the menu bar choice was sent before it was saved")
+        try expect(display, "turning the wallpaper on") { wallpaper.state = .on; try perform(wallpaper) }
+        try require(last["wallpaper"] as? Bool == true && wallpaperSound.isEnabled, "the wallpaper choice was sent before it was saved")
+        try expect(display, "turning Unified Displays off") { unified.state = .off; try perform(unified) }
+        try require(last["unified"] as? Bool == false, "the Unified Displays choice was sent before it was saved")
+        try expect(display, "turning Unified Displays on") { unified.state = .on; try perform(unified) }
+        try expect(display, "turning the screen saver sound on") { saverSound.state = .on; try perform(saverSound) }
+        try expect(display, "turning the wallpaper sound on") { wallpaperSound.state = .on; try perform(wallpaperSound) }
+        try require(last["sound"] as? Bool == true && last["wallpaperSound"] as? Bool == true && last["unified"] as? Bool == true
+                    && volume.isEnabled, "the sound choices were sent before they were saved")
+        try expect(["sound"], "moving the volume slider") { volume.doubleValue = 0.35; try perform(volume) }
+        try require(abs(SnoopyPreferences.soundVolume - 0.35) < 0.001, "the volume was not saved as it moved")
+        passed.append("display_and_sound_choices_are_saved_then_announced_once_each")
+
+        // Weather choices.
+        let changed = ["command:preferencesChanged"]
+        try expect(changed, "turning weather on") { enabled.state = .on; try perform(enabled) }
+        try require(last["enabled"] as? Bool == true && refresh.isEnabled && provider.isEnabled, "weather was announced before it was saved")
+        try expect(changed, "choosing the update frequency") { frequency.selectItem(withTitle: "8 小时"); try perform(frequency) }
+        try require(last["hours"] as? Int == 8, "the frequency was announced before it was saved")
         func select(_ value: SnoopyWeatherProvider) throws {
             provider.selectItem(at: SnoopyWeatherProvider.allCases.firstIndex(of: value)!)
             try perform(provider)
         }
-        try select(.caiyun)
-        key.stringValue = "dummy-A"
-        try select(.qweather)
-        key.stringValue = "dummy-B"
-        host.stringValue = "test-one.qweatherapi.com"
-        city.stringValue = "测试城市一"
-        frequency.selectItem(withTitle: "5 小时")
-        menu.state = .off; wallpaper.state = .on; unified.state = .on
-        try perform(wallpaper)
-        try require(wallpaperSound.isEnabled, "wallpaper sound stays disabled with the wallpaper on")
-        saverSound.state = .off; try perform(saverSound)
-        try require(!volume.isEnabled, "volume remains active with both sounds off")
-        wallpaperSound.state = .on; try perform(wallpaperSound)
-        try require(volume.isEnabled, "volume stays disabled with wallpaper sound on")
-        volume.doubleValue = 0.35
-        try require(SnoopyPreferences.soundEnabled && !SnoopyPreferences.wallpaperSoundEnabled && SnoopyPreferences.soundVolume == 1,
-                    "sound drafts were persisted before a save action")
+        try expect(changed, "choosing a weather service") { try select(.caiyun) }
+        try require(last["provider"] as? String == SnoopyWeatherProvider.caiyun.rawValue && !key.isHiddenOrHasHiddenAncestor,
+                    "the weather service was announced before it was saved")
+        passed.append("weather_choices_are_saved_then_announced_once_each")
 
-        try perform(refresh)
-        try awaitDispatch(expectedCount: 1)
-        try require(SnoopyCompanionBridge.commands == ["refresh"], "update must dispatch exactly one refresh")
-        let first = SnoopyCompanionBridge.preferenceSnapshots[0]
-        try require(matches(first, hours: 5, autoLocation: false, host: "test-one.qweatherapi.com", city: "测试城市一", menu: false, wallpaper: true, unified: true,
-                            sound: false, wallpaperSound: true, volume: 0.35),
-                    "update dispatched before every control value was persisted")
-        try require(Set(SnoopyCompanionBridge.credentialProviders) == Set([SnoopyWeatherProvider.caiyun.rawValue, SnoopyWeatherProvider.qweather.rawValue]) && SnoopyCompanionBridge.credentialProviders.count == 2,
-                    "update did not persist both provider drafts once")
-        try require(SnoopyCompanionBridge.receivedOnlyDummyCredentials, "unexpected credential input")
-        try require(key.stringValue.isEmpty, "successful update did not clear the key field")
-
-        host.stringValue = "test-two.qweatherapi.com"
-        city.stringValue = "测试城市二"
-        frequency.selectItem(withTitle: "8 小时")
-        menu.state = .on; wallpaper.state = .off; unified.state = .off
-        try perform(wallpaper)
-        try require(!wallpaperSound.isEnabled && wallpaperSound.state == .on && !volume.isEnabled,
-                    "wallpaper sound does not follow the wallpaper draft")
-        saverSound.state = .on; try perform(saverSound)
-        try require(volume.isEnabled, "volume stays disabled with screen saver sound on")
-        volume.doubleValue = 0.8
-        try perform(locate)
-        try awaitDispatch(expectedCount: 2)
-        try require(SnoopyCompanionBridge.commands == ["refresh", "locate"], "locate must dispatch exactly one locate")
-        let second = SnoopyCompanionBridge.preferenceSnapshots[1]
-        try require(matches(second, hours: 8, autoLocation: true, host: "test-two.qweatherapi.com", city: "测试城市二", menu: true, wallpaper: false, unified: false,
-                            sound: true, wallpaperSound: true, volume: 0.8),
-                    "locate dispatched before every control value was persisted")
-        try require(autoLocation.state == .on, "locate did not enable system location")
-        try require(SnoopyCompanionBridge.credentialProviders.count == 2, "locate unexpectedly resaved cleared drafts")
-        try require(refresh.isEnabled && locate.isEnabled && saverSound.isEnabled && volume.isEnabled,
-                    "settings remained busy after command completion")
-
-        var passed = ["update_dispatches_one_command_after_saving_all_controls",
-                      "update_saves_both_fake_provider_drafts_once",
-                      "locate_dispatches_one_command_after_saving_all_controls",
-                      "successful_commands_clear_drafts_and_restore_controls",
-                      "sound_controls_load_defaults_follow_drafts_and_persist_with_each_command"]
-
+        // A key belongs to the service it was typed for, and is stored before any command.
         let caiyun = SnoopyWeatherProvider.caiyun.rawValue
         let qweather = SnoopyWeatherProvider.qweather.rawValue
+        key.stringValue = "dummy-A"
+        try expect(["store:\(caiyun)", "command:preferencesChanged", "command:preferencesChanged"],
+                   "switching service with a key typed") { try select(.qweather) }
+        try require(SnoopyCompanionBridge.lastStoredKeyByProvider == [caiyun: "dummy-A"] && key.stringValue.isEmpty,
+                    "the typed key was not saved for the service it was typed for")
+        try require(last["provider"] as? String == qweather, "the new service was not saved")
+        passed.append("typed_key_is_saved_for_its_own_service_before_the_switch_is_announced")
+
+        func editNatively(_ field: NSTextField, text: String) throws {
+            try require(field.isEnabled && window.makeFirstResponder(field), "native edit input could not receive focus")
+            guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, editor.isEditable else {
+                throw failure("native editable field editor is unavailable")
+            }
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            try require(window.firstResponder === editor && editor.string == text, "native editor did not keep the new input focused")
+        }
+        try editNatively(key, text: "dummy-B")
+        try expect(["store:\(qweather)", "command:preferencesChanged", "command:refresh"],
+                   "Update Weather with a key being typed") { refresh.performClick(nil) }
+        try require(SnoopyCompanionBridge.lastStoredKeyByProvider[qweather] == "dummy-B" && key.stringValue.isEmpty,
+                    "Update did not save the key still being edited")
+        try awaitCondition("the saved key was not confirmed readable") { key.placeholderString == "已保存" }
+        passed.append("update_saves_the_key_being_edited_before_refreshing")
+
+        try editNatively(host, text: "active-editor.qweatherapi.com")
+        try expect(["command:preferencesChanged", "command:refresh"], "Update Weather with a host being typed") { refresh.performClick(nil) }
+        try require(last["host"] as? String == "active-editor.qweatherapi.com", "Update refreshed with the stale host")
+        passed.append("update_saves_the_host_being_edited_before_refreshing")
+
+        // A manual location asks for its city before anything is refreshed.
+        try expect([], "choosing a manual location without a city") { autoLocation.state = .off; try perform(autoLocation) }
+        try require(!SnoopyPreferences.weatherAutoLocation && !city.isHiddenOrHasHiddenAncestor
+                    && (window.firstResponder as? NSTextView)?.delegate === city,
+                    "a manual location did not ask for its city")
+        try editNatively(city, text: "编辑中的城市")
+        try expect(["command:preferencesChanged", "command:refresh"], "Update Weather with a city being typed") { refresh.performClick(nil) }
+        try require(last["city"] as? String == "编辑中的城市" && last["autoLocation"] as? Bool == false,
+                    "Update refreshed with the stale city")
+        passed.append("update_saves_the_city_being_edited_before_refreshing")
+
+        try expect(["command:locate"], "Get Location") { try perform(locate) }
+        try require(autoLocation.state == .on && last["autoLocation"] as? Bool == true && city.isHiddenOrHasHiddenAncestor,
+                    "locating did not switch to the system location")
+        passed.append("locate_switches_to_the_system_location_then_sends_one_command")
+
+        // A key that cannot be saved is reported, and the rest goes on.
+        SnoopyCompanionBridge.failCredentialStore = true
+        let attempts = SnoopyCompanionBridge.credentialStoreAttempts
+        key.stringValue = "dummy-B"
+        try expect(["command:preferencesChanged"], "switching service while the key cannot be saved") { try select(.caiyun) }
+        try require(SnoopyCompanionBridge.credentialStoreAttempts == attempts + 1
+                    && controls.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "测试保存失败" },
+                    "a failed key save did not show its error")
+        try require(refresh.isEnabled && locate.isEnabled && key.isEnabled && provider.isEnabled, "a failed key save left the settings unusable")
+        SnoopyCompanionBridge.failCredentialStore = false
+        passed.append("failed_key_save_shows_its_error_and_keeps_settings_usable")
+        try require(SnoopyCompanionBridge.receivedOnlyDummyCredentials, "credential tests received non-dummy data")
+
+        // What the key field says about a saved key.
         SnoopyPreferences.setCredentialPresent(true, for: .caiyun)
         SnoopyCompanionBridge.credentialReadResults[caiyun] = false
         var completed = SnoopyCompanionBridge.completedCredentialReadQueries.count
@@ -215,89 +289,22 @@ enum ConfigurationCommandSmoke {
         try require(key.placeholderString == "API Key", "a stale Caiyun result changed the current QWeather placeholder")
         passed.append("late_provider_query_does_not_replace_current_placeholder")
         SnoopyCompanionBridge.credentialReadDelays.removeAll()
+        run(0.3)
 
-        try select(.caiyun); key.stringValue = "dummy-A"
-        try select(.qweather); key.stringValue = "dummy-B"
-        host.stringValue = "failed-save.qweatherapi.com"
-        city.stringValue = "失败后的草稿"
-        frequency.selectItem(withTitle: "5 小时")
-        menu.state = .off; wallpaper.state = .on; unified.state = .on
-        saverSound.state = .off; volume.doubleValue = 0.1
-        SnoopyCompanionBridge.failCredentialStore = true
-        let attempts = SnoopyCompanionBridge.credentialStoreAttempts
-        try perform(refresh)
-        try awaitCondition("failed credential save did not restore controls") {
-            SnoopyCompanionBridge.credentialStoreAttempts > attempts && refresh.isEnabled
-        }
-        try require(key.stringValue == "dummy-B" && host.stringValue == "failed-save.qweatherapi.com"
-                    && city.stringValue == "失败后的草稿" && saverSound.state == .off && abs(volume.doubleValue - 0.1) < 0.001,
-                    "failed save discarded the active input draft")
-        try select(.caiyun)
-        try require(key.stringValue == "dummy-A", "failed save discarded another provider draft")
-        try select(.qweather)
-        try require(key.stringValue == "dummy-B" && key.isEnabled && host.isEnabled && locate.isEnabled,
-                    "failed save left inputs unusable")
-        try require(SnoopyCompanionBridge.commands == ["refresh", "locate"], "failed save dispatched a runtime command")
-        try require(SnoopyPreferences.qweatherHost == "test-two.qweatherapi.com"
-                    && SnoopyPreferences.weatherRefreshHours == 8 && SnoopyPreferences.menuBarIconVisible
-                    && SnoopyPreferences.soundEnabled && abs(SnoopyPreferences.soundVolume - 0.8) < 0.001,
-                    "failed save persisted incomplete control changes")
-        try require(controls.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "测试保存失败" },
-                    "failed save did not show its error")
-        passed.append("failed_credential_save_preserves_all_drafts_and_restores_controls")
-        passed.append("failed_credential_save_does_not_persist_or_dispatch")
+        // Done only closes: what is being typed is saved first.
+        try editNatively(host, text: "closing.qweatherapi.com")
+        try expect(["command:preferencesChanged", "command:usageChanged"], inAnyOrder: true, "Done with a host being typed") { try perform(done) }
+        try require(!window.isVisible && SnoopyPreferences.qweatherHost == "closing.qweatherapi.com",
+                    "Done did not save the field being edited and close")
+        passed.append("done_saves_the_field_being_edited_then_closes")
 
-        SnoopyCompanionBridge.failCredentialStore = false
-        try perform(refresh)
-        try awaitDispatch(expectedCount: 3)
-        try require(key.stringValue.isEmpty && SnoopyCompanionBridge.credentialProviders.count == 4,
-                    "retry did not save both preserved drafts and then clear the field")
-        try awaitCondition("retry did not confirm credential readability") { key.placeholderString == "已保存" }
-        try require(!SnoopyPreferences.soundEnabled && abs(SnoopyPreferences.soundVolume - 0.1) < 0.001,
-                    "retry did not save the preserved sound drafts")
-        try require(SnoopyCompanionBridge.receivedOnlyDummyCredentials, "credential tests received non-dummy data")
-        passed.append("successful_retry_saves_preserved_drafts_and_confirms_readability")
-
-        func editNatively(_ field: NSTextField, text: String) throws {
-            try require(field.isEnabled && window.makeFirstResponder(field), "native edit input could not receive focus")
-            guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, editor.isEditable else {
-                throw failure("native editable field editor is unavailable")
-            }
-            editor.selectAll(nil)
-            editor.insertText(text, replacementRange: editor.selectedRange())
-            try require(window.firstResponder === editor && editor.string == text, "native editor did not keep the new input focused")
-        }
-        try editNatively(key, text: "dummy-B")
-        let storedBeforeNativeEdit = SnoopyCompanionBridge.credentialProviders.count
-        refresh.performClick(nil)
-        try awaitDispatch(expectedCount: 4)
-        try require(SnoopyCompanionBridge.credentialProviders.count == storedBeforeNativeEdit + 1
-                    && SnoopyCompanionBridge.lastStoredKeyByProvider[qweather] == "dummy-B",
-                    "Update did not save the value still being edited in the secure field editor")
-        passed.append("update_commits_active_secure_field_editor_value")
-
-        host.stringValue = ""
-        try editNatively(host, text: "active-editor.qweatherapi.com")
-        refresh.performClick(nil)
-        try awaitDispatch(expectedCount: 5)
-        try require(SnoopyCompanionBridge.preferenceSnapshots.last?["host"] as? String == "active-editor.qweatherapi.com",
-                    "Update validated or saved the stale host instead of the active field editor value")
-        passed.append("update_validates_and_saves_active_host_editor_value")
-
-        autoLocation.state = .off; try perform(autoLocation)
-        city.stringValue = ""
-        try editNatively(city, text: "编辑中的城市")
-        refresh.performClick(nil)
-        try awaitDispatch(expectedCount: 6)
-        try require(SnoopyCompanionBridge.preferenceSnapshots.last?["city"] as? String == "编辑中的城市",
-                    "Update validated or saved the stale city instead of the active field editor value")
-        passed.append("update_validates_and_saves_active_city_editor_value")
-        window.orderOut(nil)
-        SnoopyPreferences.soundEnabled = true; SnoopyPreferences.wallpaperSoundEnabled = false
+        SnoopyPreferences.soundEnabled = false; SnoopyPreferences.wallpaperSoundEnabled = false
         SnoopyPreferences.soundVolume = 0.6
-        try require(controller.window === window && saverSound.state == .on && wallpaperSound.state == .off
-                    && abs(volume.doubleValue - 0.6) < 0.001, "reopening did not load the stored sound settings")
-        passed.append("reopening_loads_stored_sound_settings")
+        try require(controller.window === window && saverSound.state == .off && wallpaperSound.state == .off
+                    && abs(volume.doubleValue - 0.6) < 0.001 && host.stringValue == "closing.qweatherapi.com",
+                    "reopening did not load the stored settings")
+        passed.append("reopening_loads_stored_settings")
+        try perform(done)
         let output: [String: Any] = ["passed": passed, "count": passed.count,
                                     "commands": SnoopyCompanionBridge.commands,
                                     "credentialStoreIsInMemoryStub": true,
@@ -307,21 +314,6 @@ enum ConfigurationCommandSmoke {
         withExtendedLifetime(controller) {}
     }
 
-    static func matches(_ snapshot: [String: Any], hours: Int, autoLocation: Bool, host: String, city: String, menu: Bool, wallpaper: Bool, unified: Bool,
-                        sound: Bool, wallpaperSound: Bool, volume: Double) -> Bool {
-        snapshot["sound"] as? Bool == sound && snapshot["wallpaperSound"] as? Bool == wallpaperSound &&
-        (snapshot["volume"] as? Double).map { abs($0 - volume) < 0.001 } == true &&
-        snapshot["enabled"] as? Bool == true && snapshot["provider"] as? String == SnoopyWeatherProvider.qweather.rawValue &&
-        snapshot["hours"] as? Int == hours && snapshot["autoLocation"] as? Bool == autoLocation &&
-        snapshot["host"] as? String == host && snapshot["city"] as? String == city &&
-        snapshot["menu"] as? Bool == menu && snapshot["wallpaper"] as? Bool == wallpaper && snapshot["unified"] as? Bool == unified
-    }
-    static func awaitDispatch(expectedCount: Int) throws {
-        let deadline = Date().addingTimeInterval(3)
-        while SnoopyCompanionBridge.commands.count < expectedCount && Date() < deadline { run(0.02) }
-        run(0.1)
-        try require(SnoopyCompanionBridge.commands.count == expectedCount, "command completion timed out or duplicated")
-    }
     static func awaitCondition(_ message: String, _ condition: () -> Bool) throws {
         let deadline = Date().addingTimeInterval(3)
         while !condition() && Date() < deadline { run(0.01) }
@@ -333,8 +325,8 @@ enum ConfigurationCommandSmoke {
         repeat {
             let views = descendants(of: content)
             let weather = views.first { $0.identifier?.rawValue == "settings.weather" }
-            let save = views.compactMap { $0 as? NSButton }.first { $0.title == "保存" }
-            if weather?.isHiddenOrHasHiddenAncestor == false, save?.isEnabled == true { return }
+            let loading = views.first { $0.identifier?.rawValue == "settings.loading" }
+            if weather?.isHiddenOrHasHiddenAncestor == false, loading?.isHiddenOrHasHiddenAncestor == true { return }
             run(0.05)
         } while Date() < deadline
         throw failure("valid asset pack did not make settings available")

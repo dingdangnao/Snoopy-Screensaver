@@ -224,7 +224,7 @@ enum SnoopyCompanionBridge {
 
     private static func runCredentialProcess(arguments: [String], input payload: Data? = nil) async throws
         -> (status: Int32, json: [String: Any]?) {
-        guard let executable = applicationURL?.appendingPathComponent("Contents/MacOS/SnoopyCompanion") else {
+        guard !isDisabled, let executable = applicationURL?.appendingPathComponent("Contents/MacOS/SnoopyCompanion") else {
             throw NSError(domain: "Snoopy", code: 1, userInfo: [NSLocalizedDescriptionKey: L("控制程序不可用")])
         }
         return try await withCheckedThrowingContinuation { continuation in

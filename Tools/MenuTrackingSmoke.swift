@@ -80,6 +80,31 @@ enum SnoopyCompanionBridge {
     static func activeUsage() -> [Usage] { [] }
     static func takeCommands() -> [String] { [] }
     static func privateDirectory(_ value: String) throws -> URL { throw CocoaError(.featureUnsupported) }
+    static func postNextScene() {}
+}
+
+@MainActor
+enum SnoopySystemWallpaper {
+    struct Selection: Equatable {
+        var desktop = false
+        var screenSaver = false
+        var any: Bool { desktop || screenSaver }
+    }
+    static var selection = Selection()
+    static var isSelected: Bool { selection.any }
+    static let storeURL = URL(fileURLWithPath: "/dev/null")
+}
+
+struct SnoopyUninstaller {
+    struct Outcome { var failed: [URL] = [] }
+    let assetPack = URL(fileURLWithPath: "/dev/null")
+    static func current(removingAssetPack: Bool) -> SnoopyUninstaller { SnoopyUninstaller() }
+    func perform() -> Outcome { Outcome() }
+    func removeLeftovers() {}
+}
+
+enum WeatherCredentialStore {
+    static func deleteAll() {}
 }
 
 private struct MenuSmokeFailure: Error, CustomStringConvertible {
@@ -143,21 +168,21 @@ extension CompanionDelegate {
         let menu = NSMenu()
         SnoopyPreferences.weatherStatus = "Open-Meteo · 天气服务暂不可用"
         populateMenu(menu)
-        try require(menu.items.contains { $0.title == "更新状态：Open-Meteo · 天气服务暂不可用" },
+        try require(menu.items.contains { $0.title == "Open-Meteo · 天气服务暂不可用" },
                     "old cache hid the current weather failure")
         try require(menu.items.contains { $0.title.hasPrefix("最后更新：") && $0.title != "最后更新：未更新" },
                     "weather failure hid the last successful update")
         try require(menu.items.first?.title.hasPrefix("Fixture · ") == true, "place and weather are not one line")
         SnoopyPreferences.weatherStatus = "已更新 · 10:00"
         populateMenu(menu)
-        try require(!menu.items.contains { $0.title.hasPrefix("更新状态：") }, "success added a redundant menu status")
+        try require(!menu.items.contains { $0.title.hasPrefix("已更新") }, "success added a redundant menu status")
         SnoopyPreferences.weatherStatus = "Open-Meteo · 更新中"
         populateMenu(menu)
-        try require(!menu.items.contains { $0.title.hasPrefix("更新状态：") }, "in-flight status appeared as a failure")
+        try require(!menu.items.contains { $0.title.hasSuffix("更新中") }, "in-flight status appeared as a failure")
         SnoopyPreferences.weatherEnabled = false
         SnoopyPreferences.weatherStatus = "Open-Meteo · 天气服务暂不可用"
         populateMenu(menu)
-        try require(!menu.items.contains { $0.title.hasPrefix("更新状态：") }, "disabled weather showed a stale failure")
+        try require(!menu.items.contains { $0.title.hasSuffix("天气服务暂不可用") }, "disabled weather showed a stale failure")
         try require(!menu.items.contains { $0.title.hasPrefix("最后更新：") || $0.title.hasPrefix("Fixture · ") },
                     "disabled weather still showed place, weather or update time")
         try require(menu.items.first?.isSeparatorItem == false, "menu without weather starts with a separator")
@@ -189,6 +214,34 @@ extension CompanionDelegate {
                     "next scene action was not delivered")
         try require(wallpaper.nextSceneRequests == 1, "next scene did not reach the wallpaper")
         return ["nextSceneFollowsRunningWallpaper": true]
+    }
+
+    fileprivate func verifyLoginItem() throws -> [String: Any] {
+        func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+            if !condition() { throw MenuSmokeFailure(description: message) }
+        }
+        let original = LoginItemManager.status
+        defer { LoginItemManager.status = original }
+        let menu = NSMenu()
+        let action = #selector(toggleLoginItem(_:))
+        let cases: [(status: String, shown: NSControl.StateValue, afterClick: String)] = [
+            ("notRegistered", .off, "enabled"), ("enabled", .on, "notRegistered"),
+            ("requiresApproval", .mixed, "notRegistered"),
+        ]
+        for (status, shown, afterClick) in cases {
+            LoginItemManager.status = status
+            populateMenu(menu)
+            guard let item = menu.items.first(where: { $0.action == action }) else {
+                throw MenuSmokeFailure(description: "login item missing from the menu")
+            }
+            try require(item.state == shown, "login item shows the wrong state for \(status)")
+            try require(menu.items.contains { $0.action == #selector(showLoginItemSettings(_:)) } == (status == "requiresApproval"),
+                        "the way to Login Items settings is not offered exactly while approval is pending")
+            try require(NSApp.sendAction(action, to: item.target, from: item), "login item action was not delivered")
+            try require(LoginItemManager.status == afterClick,
+                        "choosing the login item at \(status) left it at \(LoginItemManager.status)")
+        }
+        return ["loginItemTogglesFromEveryState": true]
     }
 
     fileprivate func verifyMenuTracking(showPopups: Bool) throws -> [String: Any] {
@@ -350,6 +403,7 @@ MainActor.assumeIsolated {
         }
         report.merge(try delegate.verifyWeatherUsage()) { _, value in value }
         report.merge(try delegate.verifyNextScene()) { _, value in value }
+        report.merge(try delegate.verifyLoginItem()) { _, value in value }
         let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         FileHandle.standardOutput.write(data)
         FileHandle.standardOutput.write(Data([0x0A]))

@@ -419,7 +419,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleLoginItem(_ sender: Any?) {
-        setLoginItemEnabled(LoginItemManager.status != "enabled")
+        setLoginItemEnabled(!["enabled", "requiresApproval"].contains(LoginItemManager.status))
     }
 
     private func setLoginItemEnabled(_ enabled: Bool) {

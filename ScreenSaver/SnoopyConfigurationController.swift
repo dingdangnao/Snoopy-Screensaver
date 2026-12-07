@@ -782,10 +782,12 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         wallpaperModeRow.isHidden = !SnoopyPreferences.systemWallpaperAvailable
         dynamicDesktopRow = row(L("动态桌面"), [wallpaperSwitch])
         wallpaperSoundRow = row(L("动态桌面声音"), detail: wallpaperSoundNote, [wallpaperSoundSwitch])
+        let powerSavingRow = row(L("使用电池时开启省电模式"), [powerSavingSwitch])
+        powerSavingRow.isHidden = !SnoopyPreferences.hasInternalBattery
         displaySection = section(L("显示与声音"), identifier: "settings.display", rows: [
             wallpaperModeRow,
             dynamicDesktopRow,
-            row(L("使用电池时开启省电模式"), [powerSavingSwitch]),
+            powerSavingRow,
             unifiedDisplaysRow,
             row(L("屏保声音"), detail: saverSoundNote, [soundSwitch]),
             wallpaperSoundRow,

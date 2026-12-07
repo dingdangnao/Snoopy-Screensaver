@@ -447,8 +447,10 @@ final class SnoopySaverView: ScreenSaverView {
     private var retiringStillViews: [SnoopyStillSceneView] = []
     private var stillTimer: Timer?
     private var stillGeneration: UInt64 = 0
-    /// "Next scene" presses while still; every display counts them alike.
+    /// "Next scene" presses while still; every display counts them alike,
+    /// and one that appears later takes up the count of those it joins.
     private var stillNudges: UInt64 = 0
+    private static var unifiedStillNudges: UInt64 = 0
     private let stillSalt = UInt64.random(in: 1...UInt64.max)
     /// The still scene animation resumes in, so leaving is not a cut.
     private var stillResume: StillSceneChoice?
@@ -634,10 +636,7 @@ final class SnoopySaverView: ScreenSaverView {
         missingAssetsTimer = nil
         missingAssetsView?.removeFromSuperview()
         missingAssetsView = nil
-        if hostPowerSaving {
-            enterStillMode(fadeDuration: 0)
-            return
-        }
+        if hostPowerSaving, enterStillMode(fadeDuration: 0) { return }
         installStartupFade()
         refreshWeatherIfNeeded()
         startDisplaySynchronization()
@@ -670,21 +669,24 @@ final class SnoopySaverView: ScreenSaverView {
         }
     }
 
-    private func enterStillMode(fadeDuration: TimeInterval) {
-        guard let store else { return }
+    @discardableResult
+    private func enterStillMode(fadeDuration: TimeInterval) -> Bool {
+        guard let store else { return false }
         stillExitPoll?.invalidate()
         stillExitPoll = nil
+        if usesUnifiedDisplays { stillNudges = max(stillNudges, Self.unifiedStillNudges) }
         // Settle into the room already on screen; the planned scenes take
         // over at the next boundary.
         let choice = stillView?.choice ?? currentStillChoice(store: store) ?? plannedStillChoice(store: store)
         guard let choice, let view = makeStillView(choice, store: store) else {
             NSLog("SnoopyTVScreenSaver: no still scene available; power saving keeps animating")
-            return
+            return false
         }
         stillMode = true
         NSLog("SnoopyTVScreenSaver: power saving on; still scene %@+%@", choice.idleSceneID, choice.basePoseID)
         showStill(view, fadeDuration: fadeDuration)
         scheduleStillRotation(minimumDelay: stillInterval / 2)
+        return true
     }
 
     private func exitStillMode() {
@@ -2043,6 +2045,7 @@ final class SnoopySaverView: ScreenSaverView {
     @objc func advanceToNextScene() {
         if stillMode, !isStopping {
             stillNudges &+= 1
+            if usesUnifiedDisplays { Self.unifiedStillNudges = max(Self.unifiedStillNudges, stillNudges) }
             showPlannedStill(fadeDuration: 1.5)
             return
         }

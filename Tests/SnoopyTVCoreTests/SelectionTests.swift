@@ -867,4 +867,13 @@ final class SelectionTests: XCTestCase {
         XCTAssertEqual(StillScenePlanner.nextChange(after: late), boundary)
         XCTAssertEqual(StillScenePlanner.nextChange(after: boundary), boundary.addingTimeInterval(300))
     }
+
+    func testOnlyAnInternalBatteryMakesPowerSavingOnBatteryApply() {
+        let battery: [String: Any] = ["Type": "InternalBattery", "Transport Type": "Internal", "Is Present": true]
+        let ups: [String: Any] = ["Type": "UPS", "Transport Type": "USB", "Is Present": true]
+        XCTAssertTrue(SnoopyPreferences.includesInternalBattery([battery]))
+        XCTAssertTrue(SnoopyPreferences.includesInternalBattery([ups, battery]))
+        XCTAssertFalse(SnoopyPreferences.includesInternalBattery([ups]))
+        XCTAssertFalse(SnoopyPreferences.includesInternalBattery([]))
+    }
 }

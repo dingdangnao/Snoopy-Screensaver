@@ -59,6 +59,7 @@ enum PowerSavingSmoke {
         print("animating:", info)
         check(info["powerSaving"] as? Bool == false, "starts animating")
 
+        let entered = Date()
         saver.setValue(true, forKey: "hostPowerSaving")
         wait(2.5)
         info = diagnostics(saver)
@@ -74,10 +75,11 @@ enum PowerSavingSmoke {
         check(saver.subviews.count == 1, "only the still scene is mounted (\(saver.subviews.count) views)")
         writeStill(saver, name: "1", to: output)
 
-        // Just past the next boundary's 1.5 s fade.
+        // Just past the 1.5 s fade at the first boundary at least half an
+        // interval after power saving began.
         let interval = Double(ProcessInfo.processInfo.environment["SNOOPY_TEST_STILL_SECONDS"] ?? "8") ?? 8
-        let now = Date().timeIntervalSince1970
-        wait((now / interval).rounded(.down) * interval + interval - now + 2.5)
+        let change = StillScenePlanner.nextChange(after: entered, interval: interval, minimumDelay: interval / 2)
+        wait(change.timeIntervalSinceNow + 2.5)
         info = diagnostics(saver)
         let rotated = info["stillSceneID"] as? String ?? ""
         print("rotated:", rotated)
@@ -91,6 +93,21 @@ enum PowerSavingSmoke {
         let nudged = info["stillSceneID"] as? String ?? ""
         check(!nudged.isEmpty && nudged != rotated, "next scene moves on (\(nudged))")
         writeStill(saver, name: "3", to: output)
+
+        guard let later = SnoopySaverView(frame: frame, isPreview: false) else { fatalError("no saver view") }
+        let laterWindow = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        laterWindow.contentView = later
+        laterWindow.setFrameOrigin(NSPoint(x: -3000, y: 1000))
+        laterWindow.orderFront(nil)
+        later.setValue(true, forKey: "hostPowerSaving")
+        later.startAnimation()
+        wait(1)
+        let shown = diagnostics(saver)["stillSceneID"] as? String ?? ""
+        let joined = diagnostics(later)["stillSceneID"] as? String ?? ""
+        check(!joined.isEmpty && joined.split(separator: "+").last == shown.split(separator: "+").last,
+              "a display appearing after a next scene shows the same pose (\(joined) beside \(shown))")
+        later.stopAnimation()
+        laterWindow.orderOut(nil)
 
         let room = nudged.split(separator: "+").first.map(String.init) ?? ""
         saver.setValue(false, forKey: "hostPowerSaving")

@@ -1,4 +1,5 @@
 import Foundation
+import IOKit.ps
 import Security
 
 public enum SnoopyWeatherProvider: String, Codable, CaseIterable, Sendable {
@@ -311,6 +312,17 @@ public enum SnoopyPreferences {
         get { storedValue(forKey: "SnoopyWallpaperPowerSavingOnBattery") == nil
             || storedBool("SnoopyWallpaperPowerSavingOnBattery") }
         set { defaults.set(newValue, forKey: "SnoopyWallpaperPowerSavingOnBattery") }
+    }
+    public static var hasInternalBattery: Bool {
+        if let assumed = ProcessInfo.processInfo.environment["SNOOPY_ASSUME_INTERNAL_BATTERY"] { return assumed == "1" }
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return true }
+        return includesInternalBattery(sources.compactMap {
+            IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any]
+        })
+    }
+    static func includesInternalBattery(_ powerSources: [[String: Any]]) -> Bool {
+        powerSources.contains { $0[kIOPSTypeKey] as? String == kIOPSInternalBatteryType }
     }
     /// Linear gain, 0...1, applied on top of the system output volume.
     public static var soundVolume: Double {

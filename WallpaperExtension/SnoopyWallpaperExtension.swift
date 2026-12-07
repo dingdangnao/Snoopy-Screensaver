@@ -692,7 +692,7 @@ final class WallpaperPowerState {
     }
 
     private static func evaluate() -> Bool {
-        guard SnoopyPreferences.wallpaperPowerSavingOnBattery else { return false }
+        guard SnoopyPreferences.wallpaperPowerSavingOnBattery, SnoopyPreferences.hasInternalBattery else { return false }
         let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
         let source = info.flatMap { IOPSGetProvidingPowerSourceType($0)?.takeUnretainedValue() as String? }
         return source == kIOPSBatteryPowerValue || ProcessInfo.processInfo.isLowPowerModeEnabled

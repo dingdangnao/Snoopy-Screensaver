@@ -6,7 +6,7 @@ import ImageIO
 import SnoopyTVCore
 import VideoToolbox
 
-private let encoderVersion = "snoopy-hevc-alpha-v2"
+private let encoderVersion = "snoopy-hevc-alpha-v3-native"
 private let fps = 24
 
 private struct Arguments {
@@ -50,15 +50,12 @@ private func digest(urls: [URL]) throws -> String {
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
 }
 
+/// Decodes at the HEIC's own pixel size: the proxy must carry every pixel the
+/// source has, never a downscaled copy.
 private func image(at url: URL) -> CGImage? {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-    let options: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceShouldCacheImmediately: true,
-        kCGImageSourceThumbnailMaxPixelSize: 1920,
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    let options: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+    return CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary)
 }
 
 private func hasAlpha(_ image: CGImage) -> Bool {
@@ -103,8 +100,10 @@ private func encode(urls: [URL], output: URL) throws -> (width: Int, height: Int
     try? FileManager.default.removeItem(at: output)
     try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
     let writer = try AVAssetWriter(outputURL: output, fileType: .mov)
-    var compression: [String: Any] = [AVVideoExpectedSourceFrameRateKey: fps]
-    if alpha { compression[kVTCompressionPropertyKey_TargetQualityForAlpha as String] = 0.8 }
+    // Line art shows every compression artefact on a large display, so encode
+    // near-transparently rather than at the encoder's default bit rate.
+    var compression: [String: Any] = [AVVideoExpectedSourceFrameRateKey: fps, AVVideoQualityKey: 0.9]
+    if alpha { compression[kVTCompressionPropertyKey_TargetQualityForAlpha as String] = 0.9 }
     let settings: [String: Any] = [
         AVVideoCodecKey: alpha ? AVVideoCodecType.hevcWithAlpha : AVVideoCodecType.hevc,
         AVVideoWidthKey: first.width,

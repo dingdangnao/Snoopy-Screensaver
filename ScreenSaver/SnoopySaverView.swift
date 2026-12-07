@@ -411,7 +411,9 @@ final class SnoopySaverView: ScreenSaverView {
     private var frameGeneration: UInt64 = 0
     private var framePrefetchCount: Int { isPreview ? 2 : 4 }
     private lazy var decodedFrameCache = DecodedFrameCache<CGImage>(
-        byteLimit: (isPreview ? 8 : 32) * 1024 * 1024,
+        // Native frames are up to 2880x1620 BGRA (~18 MB each): room for the
+        // whole prefetch window.
+        byteLimit: (isPreview ? 8 : 96) * 1024 * 1024,
         countLimit: framePrefetchCount
     )
     private let frameDecodeQueue: OperationQueue = {
@@ -872,13 +874,8 @@ final class SnoopySaverView: ScreenSaverView {
         playbackGraph?.assetsByID[id] ?? store.index.assets.first { $0.id == id }
     }
 
-    /// Decodes once, at the size the display shows: a still scene can afford
-    /// the detail that 24 fps decoding cannot.
     private func stillPixelSize(for sprite: SpriteRecord?) -> Int {
-        let frame = SpritePlacementResolver.frame(for: sprite, in: bounds)
-        let scale = window?.backingScaleFactor ?? 2
-        let displaySize = Int(ceil(max(frame.width, frame.height) * scale))
-        return max(1, min(sprite?.assetSize?.max() ?? 1920, displaySize))
+        maximumPixelSize(for: sprite)
     }
 
     private func makeStillView(_ choice: StillSceneChoice, store: AssetStore) -> SnoopyStillSceneView? {
@@ -4436,7 +4433,7 @@ final class SnoopySaverView: ScreenSaverView {
 
         frameGeneration &+= 1
         let generation = frameGeneration
-        let maxPixelSize = maximumPixelSize(for: foregroundSprite)
+        let maxPixelSize = heicSequencePixelSize(for: foregroundSprite)
         // Decode only the first two frames synchronously. The display link
         // advances strictly one decoded frame at a time; asynchronous prefetch
         // therefore cannot cause a clock-driven jump or expose empty contents.
@@ -4636,13 +4633,24 @@ final class SnoopySaverView: ScreenSaverView {
                       generation: frameSequenceGeneration, maxPixelSize: frameSequenceMaxPixelSize)
     }
 
+    /// The decode size for a HEIC frame. Full screen decodes every source
+    /// pixel (0 = native size): sprite assetSize is in 1920x1080 design
+    /// coordinates, not the HEIC's real 2880x1620, so it must not cap the
+    /// decode. Only the small System Settings preview decodes to its own size.
     private func maximumPixelSize(for sprite: SpriteRecord?) -> Int {
+        guard isPreview else { return 0 }
         let frame = SpritePlacementResolver.frame(for: sprite, in: bounds)
-        let displaySize = Int(ceil(max(frame.size.width, frame.size.height)))
-        // 1440 px preserves the line-art detail on desktop displays while
-        // avoiding the steep HEIC decode cost of a new 1920 px image 24 times
-        // per second. CALayer performs the final display-size stretch.
-        return max(1, min(sprite?.assetSize?.max() ?? 1920, displaySize, 1440))
+        let scale = window?.backingScaleFactor ?? 2
+        return max(1, Int(ceil(max(frame.width, frame.height) * scale)))
+    }
+
+    /// Live HEIC decoding at 24 fps is only the fallback when a sequence has no
+    /// HEVC proxy. A native 2880 px frame costs about four times a 1440 px one
+    /// on the CPU, so this path keeps the 1440 px cap and trades some
+    /// sharpness for smooth playback; the proxy path stays native.
+    private func heicSequencePixelSize(for sprite: SpriteRecord?) -> Int {
+        let size = maximumPixelSize(for: sprite)
+        return size > 0 ? min(size, 1440) : 1440
     }
 
     private func compositeFrame(for sprite: SpriteRecord?, ignoresSceneOffset: Bool = false) -> CGRect {
@@ -4664,8 +4672,9 @@ final class SnoopySaverView: ScreenSaverView {
         autoreleasepool {
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             generator.appliesPreferredTrackTransform = true
-            let maximum = CGFloat(isPreview ? 640 : 1440)
-            generator.maximumSize = CGSize(width: maximum, height: maximum)
+            // Full screen: the placeholder must match the video it stands in
+            // for pixel for pixel, or the hand-over shows a softness jump.
+            if isPreview { generator.maximumSize = CGSize(width: 640, height: 640) }
             generator.requestedTimeToleranceBefore = CMTime(seconds: 0.08, preferredTimescale: 600)
             generator.requestedTimeToleranceAfter = CMTime(seconds: 0.08, preferredTimescale: 600)
             return try? generator.copyCGImage(
@@ -4717,8 +4726,13 @@ final class SnoopySaverView: ScreenSaverView {
         Self.decodeFrame(at: url, maxPixelSize: maxPixelSize)
     }
 
+    /// `maxPixelSize` 0 decodes at the image's own size.
     private static func decodeFrame(at url: URL, maxPixelSize: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        if maxPixelSize <= 0 {
+            let options: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+            return CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary)
+        }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

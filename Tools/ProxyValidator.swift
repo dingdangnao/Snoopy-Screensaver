@@ -51,6 +51,11 @@ for proxy in index.proxies {
     if proxy.containsAlpha && !track.hasMediaCharacteristic(.containsAlphaChannel) {
         errors.append("\(proxy.assetID)/\(proxy.baseName): alpha characteristic missing")
     }
+    // A wipe uncovers the scene through the matte's alpha; an opaque one
+    // plays its outline over a picture that never changes.
+    if proxy.baseName.hasSuffix("_Mask") && !proxy.containsAlpha {
+        errors.append("\(proxy.assetID)/\(proxy.baseName): mask encoded without alpha")
+    }
     let size = track.naturalSize
     if Int(abs(size.width)) != proxy.width || Int(abs(size.height)) != proxy.height {
         errors.append("\(proxy.assetID)/\(proxy.baseName): geometry \(size)")

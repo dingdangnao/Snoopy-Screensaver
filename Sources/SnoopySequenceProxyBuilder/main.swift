@@ -6,7 +6,7 @@ import ImageIO
 import SnoopyTVCore
 import VideoToolbox
 
-private let encoderVersion = "snoopy-hevc-alpha-v3-native"
+private let encoderVersion = "snoopy-hevc-alpha-v4-native"
 private let fps = 24
 
 private struct Arguments {
@@ -65,6 +65,20 @@ private func hasAlpha(_ image: CGImage) -> Bool {
     }
 }
 
+/// Whether any frame of the sequence is transparent anywhere. A Hide mask
+/// opens on an opaque frame and only later turns transparent: deciding from
+/// the first frame alone encoded the whole matte opaque, and the wipe then
+/// never uncovered the IdleScene.
+private func sequenceHasAlpha(_ urls: [URL], first: CGImage) -> Bool {
+    if hasAlpha(first) { return true }
+    return urls.dropFirst().contains { url in
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        if let flag = properties?[kCGImagePropertyHasAlpha] as? Bool { return flag }
+        return image(at: url).map(hasAlpha) ?? false
+    }
+}
+
 private func pixelBuffer(from image: CGImage, pool: CVPixelBufferPool) throws -> CVPixelBuffer {
     var optional: CVPixelBuffer?
     let status = CVPixelBufferPoolCreatePixelBuffer(nil, pool, &optional)
@@ -96,7 +110,7 @@ private func encode(urls: [URL], output: URL) throws -> (width: Int, height: Int
         throw NSError(domain: "SnoopyProxyBuilder", code: 4,
                       userInfo: [NSLocalizedDescriptionKey: "unable to decode \(urls[0].path)"])
     }
-    let alpha = hasAlpha(first)
+    let alpha = sequenceHasAlpha(urls, first: first)
     try? FileManager.default.removeItem(at: output)
     try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
     let writer = try AVAssetWriter(outputURL: output, fileType: .mov)

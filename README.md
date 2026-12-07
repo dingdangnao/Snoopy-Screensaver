@@ -7,6 +7,13 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/macOS-14%2B-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/Apple%20Silicon%20%7C%20Intel-universal-0A84FF?style=for-the-badge" alt="Apple Silicon | Intel" />
+  <a href="https://github.com/dingdangnao/Snoopy-Screensaver/releases/latest"><img src="https://img.shields.io/github/v/release/dingdangnao/Snoopy-Screensaver?include_prereleases&display_name=release&color=FFDD00&style=for-the-badge" alt="Latest release" /></a>
+  <a href="https://github.com/dingdangnao/Snoopy-Screensaver/commits/main"><img src="https://img.shields.io/github/last-commit/dingdangnao/Snoopy-Screensaver?style=for-the-badge" alt="Last commit" /></a>
+</p>
+
+<p align="center">
   <strong>English</strong> |
   <a href="./README_zh-CN.md">简体中文</a>
 </p>
@@ -101,3 +108,9 @@ This is an unofficial technical research and compatibility playback project. It 
 Third-party media assets do not belong to the author of this project. Users are solely responsible for downloading, using, and storing such assets and must comply with all applicable laws, regulations, and requirements imposed by the relevant rights holders.
 
 Copyright © 2026 DINGDANGNAO. All rights reserved.
+
+## Buy Me a Coffee
+
+<p align="center">
+  <a href="https://www.buymeacoffee.com/diao"><img src="docs/buy-me-a-bone.svg" alt="Buy me a Bone 🦴" /></a>
+</p>

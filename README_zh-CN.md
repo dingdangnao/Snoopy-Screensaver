@@ -7,6 +7,13 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/macOS-14%2B-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/Apple%20Silicon%20%7C%20Intel-universal-0A84FF?style=for-the-badge" alt="Apple Silicon | Intel" />
+  <a href="https://github.com/dingdangnao/Snoopy-Screensaver/releases/latest"><img src="https://img.shields.io/github/v/release/dingdangnao/Snoopy-Screensaver?include_prereleases&display_name=release&color=FFDD00&style=for-the-badge" alt="Latest release" /></a>
+  <a href="https://github.com/dingdangnao/Snoopy-Screensaver/commits/main"><img src="https://img.shields.io/github/last-commit/dingdangnao/Snoopy-Screensaver?style=for-the-badge" alt="Last commit" /></a>
+</p>
+
+<p align="center">
   <a href="./README.md">English</a> |
   <strong>简体中文</strong>
 </p>
@@ -101,3 +108,9 @@ Snoopy、Peanuts、Apple TV 及相关名称、角色、商标和媒体资源归�
 第三方媒体素材不属于本项目作者，其下载、使用和保存行为由使用者自行负责，并应遵守适用的法律法规及相关权利人的要求。
 
 Copyright © 2026 DINGDANGNAO. All rights reserved.
+
+## 请我喝杯咖啡
+
+<p align="center">
+  <a href="https://www.buymeacoffee.com/diao"><img src="docs/buy-me-a-bone.svg" alt="Buy me a Bone 🦴" /></a>
+</p>

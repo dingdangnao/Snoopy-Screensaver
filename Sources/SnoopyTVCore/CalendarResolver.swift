@@ -69,31 +69,72 @@ public enum SnoopyCalendarResolver {
         return events
     }
 
-    public static func routine(for date: Date, calendar: Calendar = .current) -> String {
-        switch calendar.component(.hour, from: date) {
-        case 5..<10: return "morning"
-        case 10..<12: return "brunch"
-        case 12..<14: return "lunch"
-        case 14..<18: return "afternoon"
-        case 18..<21: return "dinner"
-        case 21..<23: return "bedtime"
-        default: return "lateNight"
-        }
+    /// tvOS's RoutineBooster windows (IdleCharacterUI, tvOS 27.3), in hours
+    /// of the day, in RelevancyRoutine's order. Commutes are on weekdays,
+    /// brunch and the weekend on Saturdays and Sundays.
+    static let routineWindows: [(routine: String, start: Double, end: Double, days: RoutineDays)] = [
+        ("morning", 5, 9, .all),
+        ("goingToSchool", 8, 11, .weekdays),
+        ("goingToWork", 8, 11, .weekdays),
+        ("brunch", 8, 11, .weekends),
+        ("lunch", 11, 13, .all),
+        ("afternoon", 13, 17, .all),
+        ("dinner", 17, 19.5, .all),
+        ("bedtime", 19.5, 23, .all),
+        ("lateNight", 23, 24, .all),
+        ("lateNight", 0, 5, .all),
+        ("weekend", 10, 17, .weekends),
+    ]
+
+    enum RoutineDays { case all, weekdays, weekends }
+
+    /// The first routine whose window holds `date`, for logs; nil between
+    /// windows (9 to 10 on a weekend, for example).
+    public static func routine(for date: Date, calendar: Calendar = .current) -> String? {
+        let current = routineConditions(for: date, calendar: calendar)
+        return routineWindows.map(\.routine).first(where: current.contains)
     }
 
-    /// Returns all routine conditions that are valid at the same time.
-    /// The ordinary day-part value is retained so commute material remains an
-    /// occasional weighted insert rather than replacing morning and brunch.
+    /// Every routine whose window holds `date`; windows overlap.
     public static func routineConditions(for date: Date, calendar: Calendar = .current) -> Set<String> {
-        var conditions: Set<String> = [routine(for: date, calendar: calendar)]
-        let components = calendar.dateComponents([.hour, .minute], from: date)
-        let minuteOfDay = (components.hour ?? 0) * 60 + (components.minute ?? 0)
-        let commuteWindow = 7 * 60..<(10 * 60 + 30)
-        if commuteWindow.contains(minuteOfDay) {
-            conditions.insert("goingToSchool")
-            conditions.insert("goingToWork")
+        let hour = hours(of: date, calendar: calendar)
+        // GregorianWeekday.weekdays: Monday to Friday.
+        let weekday = calendar.component(.weekday, from: date)
+        let isWeekday = (2...6).contains(weekday)
+        return Set(routineWindows.filter { window in
+            guard window.start <= hour, hour < window.end else { return false }
+            switch window.days {
+            case .all: return true
+            case .weekdays: return isWeekday
+            case .weekends: return !isWeekday
+            }
+        }.map(\.routine))
+    }
+
+    /// tvOS's TimeOfDay: late night from midnight to sunrise, morning to
+    /// solar noon, afternoon to sunset, evening to midnight. Without sun
+    /// times tvOS assumes sunrise at 7, noon at 12 and sunset at 19.
+    public static func timeOfDay(for date: Date, sunrise: Date?, sunset: Date?, calendar: Calendar = .current) -> String {
+        var rise = 7.0, noon = 12.0, set = 19.0
+        if let sunrise, let sunset {
+            let sunriseHour = hours(of: sunrise, calendar: calendar)
+            let sunsetHour = hours(of: sunset, calendar: calendar)
+            if sunriseHour < sunsetHour {
+                rise = sunriseHour
+                set = sunsetHour
+                noon = (sunriseHour + sunsetHour) / 2
+            }
         }
-        return conditions
+        let hour = hours(of: date, calendar: calendar)
+        if hour < rise { return "lateNight" }
+        if hour < noon { return "morning" }
+        if hour < set { return "afternoon" }
+        return "evening"
+    }
+
+    private static func hours(of date: Date, calendar: Calendar) -> Double {
+        let components = calendar.dateComponents([.hour, .minute, .second], from: date)
+        return Double(components.hour ?? 0) + Double(components.minute ?? 0) / 60 + Double(components.second ?? 0) / 3600
     }
 
     public static func hourlyEvents(for date: Date, sunrise: Date?, sunset: Date?, calendar: Calendar = .current) -> Set<String> {

@@ -37,6 +37,12 @@ enum SaverSmoke {
                 }
             }
         }
+        // Presses "next scene" at this interval, as the companion's menu does.
+        if let every = environment["SNOOPY_SMOKE_NEXT_SCENE_EVERY"].flatMap(Double.init), every > 0 {
+            Timer.scheduledTimer(withTimeInterval: every, repeats: true) { _ in
+                saver.perform(NSSelectorFromString("advanceToNextScene"))
+            }
+        }
         let duration = ProcessInfo.processInfo.environment["SNOOPY_SMOKE_DURATION"].flatMap(Double.init) ?? 10.5
         RunLoop.main.run(until: Date().addingTimeInterval(duration))
         saver.stopAnimation()

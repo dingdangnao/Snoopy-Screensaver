@@ -48,6 +48,105 @@ public struct RelevancyScorer: Sendable {
 
     static let descriptiveKeys: Set<String> = ["sceneLocation", "specialCharacteristic"]
 
+    /// The current weather conditions that one of the asset's `weather`
+    /// entries names. tvOS's WeatherBooster boosts such an asset.
+    public func matchedWeatherConditions(_ asset: AssetRecord, context: SelectionContext) -> Set<String> {
+        guard case .array(let info)? = asset.relevancyData?.objectValue?["info"] else { return [] }
+        return info.reduce(into: Set<String>()) { matched, entry in
+            guard let weather = entry.objectValue?["weather"] else { return }
+            matched.formUnion(tokens(in: weather, fallbackKey: "weather").intersection(context.weatherConditions))
+        }
+    }
+
+    /// The product of tvOS's relevancy boosters for an eligible asset
+    /// (IdleCharacterUI, tvOS 27.3), or nil when one of them fully
+    /// deboosts it. Each kind of tag multiplies the score by its best
+    /// matching entry: a time of day, a routine or a season by 1, an hourly
+    /// event by 1.8, a weather condition by 1.8 when it differs from
+    /// yesterday's and by 1 otherwise, a special day by 2, and a holiday
+    /// season by 1.2 for an ActiveScene, 1.5 for a character animation and
+    /// 1.8 for anything else. Fulfilled dependencies multiply it by 2.
+    public func boost(
+        _ asset: AssetRecord, category: RelevancyCategory, context: SelectionContext,
+        yesterdaysWeather: Set<String>?
+    ) -> RelevancyBoost? {
+        guard relevanceScore(asset, context: context) != nil else { return nil }
+        var factor = 1.0
+        var matchesSpecialDay = false
+        if case .array(let info)? = asset.relevancyData?.objectValue?["info"] {
+            var bestByKind: [String: Double] = [:]
+            for entry in info {
+                guard let clauses = entry.objectValue, !clauses.isEmpty,
+                      !clauses.keys.allSatisfy(Self.descriptiveKeys.contains),
+                      matches(clauses, context: context) else { continue }
+                var entryFactor = 1.0
+                for (key, value) in clauses {
+                    switch key {
+                    case "weather", "moonPhase", "moon":
+                        let current = context.weatherConditions.union(context.moonPhases)
+                        let matched = tokens(in: value, fallbackKey: key).intersection(current)
+                        if let yesterdaysWeather, !matched.isEmpty, matched.isDisjoint(with: yesterdaysWeather) {
+                            entryFactor *= RelevancyBoosts.weatherNew
+                        } else {
+                            entryFactor *= RelevancyBoosts.weatherOld
+                        }
+                    case "hourlyEvent":
+                        entryFactor *= RelevancyBoosts.hourlyEvent
+                    case "calendar":
+                        let matched = tokens(in: value, fallbackKey: key).intersection(context.calendarEvents)
+                        let boosts = matched.map { RelevancyBoosts.calendar($0, category: category) }
+                        if matched.contains(where: { RelevancyBoosts.calendar($0, category: category) == RelevancyBoosts.specialDay }) {
+                            matchesSpecialDay = true
+                        }
+                        entryFactor *= boosts.max() ?? 1
+                    default:
+                        break
+                    }
+                }
+                let kind = clauses.keys.sorted().joined(separator: "+")
+                bestByKind[kind] = max(bestByKind[kind] ?? 0, entryFactor)
+            }
+            factor = bestByKind.values.reduce(1, *)
+        }
+        if case .array(let dependencies)? = asset.relevancyData?.objectValue?["dependencies"],
+           !dependencies.isEmpty {
+            factor *= RelevancyBoosts.dependenciesFulfilled
+        }
+        return RelevancyBoost(factor: factor, matchesSpecialDay: matchesSpecialDay)
+    }
+
+    /// The asset's tags that tvOS's group recency counts, as "kind:value":
+    /// calendar, routine, hourly event, weather, reaction trigger and
+    /// special characteristic tags; not times of day or scene locations.
+    public func groupTags(_ asset: AssetRecord) -> Set<String> {
+        guard case .array(let info)? = asset.relevancyData?.objectValue?["info"] else { return [] }
+        return info.reduce(into: Set<String>()) { tags, entry in
+            guard let clauses = entry.objectValue else { return }
+            for (key, value) in clauses where Self.groupRecencyKinds.contains(key) {
+                tags.formUnion(tokens(in: value, fallbackKey: key).map { "\(key):\($0)" })
+            }
+        }
+    }
+
+    /// Every calendar tag of the asset, matching today or not.
+    public func calendarTags(_ asset: AssetRecord) -> Set<String> {
+        guard case .array(let info)? = asset.relevancyData?.objectValue?["info"] else { return [] }
+        return info.reduce(into: Set<String>()) { tags, entry in
+            if let value = entry.objectValue?["calendar"] { tags.formUnion(tokens(in: value, fallbackKey: "calendar")) }
+        }
+    }
+
+    /// Apple's `isRelevancyWeather`: the asset names a weather condition.
+    /// Such a visitor draws its length from the weather duration pool.
+    public func isWeatherItem(_ asset: AssetRecord) -> Bool {
+        guard case .array(let info)? = asset.relevancyData?.objectValue?["info"] else { return false }
+        return info.contains { $0.objectValue?["weather"] != nil }
+    }
+
+    static let groupRecencyKinds: Set<String> = [
+        "calendar", "routine", "hourlyEvent", "weather", "reactionTrigger", "specialCharacteristic",
+    ]
+
     /// Ambient beds combine their tags conjunctively across kinds: a
     /// `spring`/`summer` + `morning`/`afternoon` bed needs one match of each
     /// kind, plus the location dependency on the mounted IdleScene.

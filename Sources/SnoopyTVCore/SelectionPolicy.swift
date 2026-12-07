@@ -85,6 +85,316 @@ public struct SelectionPolicy: Sendable {
     }
 }
 
+/// The kinds of item tvOS's RelevancyEngine scores (IdleCharacterCore's
+/// RelevancyItemCategory). Group recency applies to all but wipes and
+/// palettes.
+public enum RelevancyCategory: String, Sendable, CaseIterable {
+    case activeScene, idleScene, sceneTransition, scenePalette
+    case sceneVisitor, sceneFullscreenEffectVisitor, characterAnimation
+
+    public init?(asset: AssetRecord) {
+        switch asset.kind {
+        case "activeScene": self = .activeScene
+        case "idleScene": self = .idleScene
+        case "sceneTransitionPair": self = .sceneTransition
+        case "scenePalette": self = .scenePalette
+        case "idleSceneVisitor":
+            self = asset.visitor?.isFullscreenEffect == true ? .sceneFullscreenEffectVisitor : .sceneVisitor
+        case "characterMoment", "characterAdditionalPose": self = .characterAnimation
+        default: return nil
+        }
+    }
+
+    public var groupRecencyEnabled: Bool { self != .sceneTransition && self != .scenePalette }
+}
+
+/// The relevancy boosters' product for one asset, and whether a special
+/// day made it relevant (which selects the special-day frecency parameters).
+public struct RelevancyBoost: Sendable, Equatable {
+    public let factor: Double
+    public let matchesSpecialDay: Bool
+}
+
+/// The booster values of tvOS 27.3 (IdleCharacterUI's RelevancyBoostValue
+/// constants and the ICCoreUserDefaults they default to).
+public enum RelevancyBoosts {
+    public static let weatherNew = 1.8
+    public static let weatherOld = 1.0
+    public static let hourlyEvent = 1.8
+    public static let specialDay = 2.0
+    public static let season = 1.0
+    public static let holidaySeasonIdleScene = 1.8
+    public static let holidaySeasonActiveScene = 1.2
+    public static let holidaySeasonAnimation = 1.5
+    public static let dependenciesFulfilled = 2.0
+
+    /// IdleCharacterCore's RelevancyCalendarEventCategory.
+    public enum CalendarEventCategory: Equatable, Sendable {
+        case holiday, holidaySeason, heliacalEvent, season, peanutsDay, specialEvents, sportsSeason, anyDay
+
+        public init(event: String) {
+            switch event {
+            case "spring", "summer", "fall", "winter", "tropicalWet", "tropicalDry", "arcticDay", "arcticNight":
+                self = .season
+            case "halloweenSeason", "thanksgivingSeason", "christmasSeason": self = .holidaySeason
+            case "startOfSpring", "startOfSummer", "startOfFall", "startOfWinter": self = .heliacalEvent
+            case "anyDay": self = .anyDay
+            default:
+                if event.hasPrefix("peanuts") { self = .peanutsDay }
+                else if event.hasSuffix("Season") { self = .sportsSeason }
+                else { self = .holiday }
+            }
+        }
+    }
+
+    /// CalendarBooster: a holiday, a solstice or equinox, or a Peanuts day
+    /// is a special day; a season (whose bounds both default to 1), a
+    /// sports season outside its peak days and `anyDay` only filter; a
+    /// holiday season boosts by the item's category. Apple resolves the peak
+    /// days of a sports season from league schedules, which we do not have.
+    static func calendar(_ event: String, category: RelevancyCategory) -> Double {
+        switch CalendarEventCategory(event: event) {
+        case .holiday, .heliacalEvent, .peanutsDay, .specialEvents: return specialDay
+        case .season, .sportsSeason, .anyDay: return season
+        case .holidaySeason:
+            switch category {
+            case .activeScene: return holidaySeasonActiveScene
+            case .characterAnimation: return holidaySeasonAnimation
+            default: return holidaySeasonIdleScene
+            }
+        }
+    }
+}
+
+/// tvOS's FrecencyBooster.Parameters (IdleCharacterUI, tvOS 27.3).
+public struct FrecencyParameters: Sendable, Equatable {
+    public let maxFrequencyCount: Int
+    public let groupRecencyInterval: TimeInterval
+    public let globalGroupRecencyInterval: TimeInterval
+    public let maxRecencyInterval: TimeInterval
+    public let maxFrequencyInterval: TimeInterval
+    public let deboost: Double
+
+    public static let standard = FrecencyParameters(
+        maxFrequencyCount: 3, groupRecencyInterval: 1800, globalGroupRecencyInterval: 900,
+        maxRecencyInterval: 7200, maxFrequencyInterval: 7200, deboost: 0.001
+    )
+    /// Items with a calendar tag other than a season come back after half
+    /// an hour rather than two.
+    public static let specialDay = FrecencyParameters(
+        maxFrequencyCount: 3, groupRecencyInterval: 900, globalGroupRecencyInterval: 900,
+        maxRecencyInterval: 1800, maxFrequencyInterval: 1800, deboost: 0.001
+    )
+    /// Full-screen weather visitors come back after twelve minutes.
+    public static let fullscreenEffect = FrecencyParameters(
+        maxFrequencyCount: 3, groupRecencyInterval: 480, globalGroupRecencyInterval: 900,
+        maxRecencyInterval: 720, maxFrequencyInterval: 720, deboost: 0.001
+    )
+}
+
+/// tvOS's FrecencyBooster. An item's score is multiplied by zero when its
+/// pool played it last; otherwise by the mean of a recency factor, which
+/// climbs linearly from `deboost` back to one over `maxRecencyInterval`,
+/// and a frequency factor, which falls towards `deboost` as the plays inside
+/// `maxFrequencyInterval` approach `maxFrequencyCount`; and by `deboost`
+/// when an item of its group was seen recently.
+public enum Frecency {
+    public static let maxRecencyInterval: TimeInterval = FrecencyParameters.standard.maxRecencyInterval
+    public static let maxFrequencyInterval: TimeInterval = FrecencyParameters.standard.maxFrequencyInterval
+    public static let maxFrequencyCount = FrecencyParameters.standard.maxFrequencyCount
+    public static let deboost = FrecencyParameters.standard.deboost
+
+    public static func factor(
+        for id: String, in pool: String, memory: SelectionMemory, now: Date,
+        parameters: FrecencyParameters = .standard
+    ) -> Double {
+        if memory.lastSelectedID(in: pool) == id { return 0 }
+        let ages = memory.playTimes(for: id, in: pool).map { now.timeIntervalSince($0) }.filter { $0 >= 0 }
+        var factors: [Double] = []
+        if let age = ages.min(), age < parameters.maxRecencyInterval {
+            factors.append(lerp(parameters.deboost, 1, age / parameters.maxRecencyInterval))
+        }
+        let count = ages.filter { $0 < parameters.maxFrequencyInterval }.count
+        if count > 0 {
+            let progress = Double(min(count, parameters.maxFrequencyCount)) / Double(parameters.maxFrequencyCount)
+            factors.append(lerp(1, parameters.deboost, progress))
+        }
+        return factors.isEmpty ? 1 : factors.reduce(0, +) / Double(factors.count)
+    }
+
+    /// `deboost` when one of `tags` was seen in `category` within
+    /// `groupRecencyInterval`, or in any category within
+    /// `globalGroupRecencyInterval`; one otherwise.
+    public static func groupFactor(
+        tags: Set<String>, category: RelevancyCategory, memory: SelectionMemory, now: Date,
+        parameters: FrecencyParameters = .standard
+    ) -> Double {
+        guard category.groupRecencyEnabled else { return 1 }
+        for tag in tags {
+            if let seen = memory.groupSeen[groupKey(tag, category: category)],
+               now.timeIntervalSince(seen) < parameters.groupRecencyInterval {
+                return parameters.deboost
+            }
+            if let seen = memory.groupSeen[groupKey(tag, category: nil)],
+               now.timeIntervalSince(seen) < parameters.globalGroupRecencyInterval {
+                return parameters.deboost
+            }
+        }
+        return 1
+    }
+
+    public static func groupKey(_ tag: String, category: RelevancyCategory?) -> String {
+        "\(category?.rawValue ?? "global")|\(tag)"
+    }
+
+    private static func lerp(_ from: Double, _ to: Double, _ progress: Double) -> Double {
+        from + (to - from) * min(1, max(0, progress))
+    }
+}
+
+/// How tvOS's RelevancyEngine picks an item (IdleCharacterUI, tvOS 27.3):
+/// every candidate is scored as the product of the relevancy boosters and
+/// the FrecencyBooster, and the best score wins, a tie by chance. When no
+/// candidate is eligible, a generic one is picked by chance. Character
+/// animations need a score of at least `minimumAnimationScore`; the
+/// character keeps its base pose otherwise.
+public enum RelevancyEngine {
+    public static let minimumAnimationScore = 0.05
+
+    public static func score(
+        _ asset: AssetRecord, pool: String, context: SelectionContext, memory: SelectionMemory,
+        yesterdaysWeather: Set<String>?
+    ) -> Double? {
+        guard let category = RelevancyCategory(asset: asset) else {
+            return RelevancyScorer().relevanceScore(asset, context: context).map { _ in
+                Frecency.factor(for: asset.id, in: pool, memory: memory, now: context.date)
+            }
+        }
+        let scorer = RelevancyScorer()
+        guard let boost = scorer.boost(
+            asset, category: category, context: context, yesterdaysWeather: yesterdaysWeather
+        ) else { return nil }
+        let parameters = Self.parameters(for: category, calendarTags: scorer.calendarTags(asset))
+        return boost.factor
+            * Frecency.factor(for: asset.id, in: pool, memory: memory, now: context.date, parameters: parameters)
+            * Frecency.groupFactor(
+                tags: scorer.groupTags(asset), category: category, memory: memory,
+                now: context.date, parameters: parameters
+            )
+    }
+
+    /// `randomIndex(n)` returns a number below n.
+    public static func choose(
+        from assets: [AssetRecord], pool: String, context: SelectionContext, memory: SelectionMemory,
+        yesterdaysWeather: Set<String>?, minimumScore: Double = 0, randomIndex: (Int) -> Int
+    ) -> AssetRecord? {
+        var seen = Set<String>()
+        let unique = assets.filter { seen.insert($0.id).inserted }.sorted { $0.id < $1.id }
+        let scored = unique.compactMap { asset in
+            score(asset, pool: pool, context: context, memory: memory, yesterdaysWeather: yesterdaysWeather)
+                .map { (asset: asset, score: $0) }
+        }
+        guard !scored.isEmpty else {
+            let generic = unique.filter { !$0.hasConditions }
+            return generic.isEmpty ? nil : generic[index(randomIndex(generic.count), count: generic.count)]
+        }
+        let best = scored.map(\.score).max() ?? 0
+        if minimumScore > 0, best < minimumScore { return nil }
+        let winners = best > 0 ? scored.filter { $0.score >= best * (1 - 1e-9) } : scored
+        return winners[index(randomIndex(winners.count), count: winners.count)].asset
+    }
+
+    /// Records a pick for the FrecencyBooster: its time in `pool`, and its
+    /// group tags in its category and globally.
+    public static func record(
+        _ asset: AssetRecord, pool: String, at date: Date, memory: inout SelectionMemory, recentLimit: Int
+    ) {
+        memory.record(asset.id, in: pool, recentLimit: recentLimit)
+        memory.recordPlayTime(asset.id, in: pool, at: date)
+        guard let category = RelevancyCategory(asset: asset), category.groupRecencyEnabled else { return }
+        let tags = RelevancyScorer().groupTags(asset)
+        let keys = tags.flatMap { [Frecency.groupKey($0, category: category), Frecency.groupKey($0, category: nil)] }
+        memory.recordGroupSeen(keys, at: date, keepingFor: FrecencyParameters.standard.groupRecencyInterval)
+    }
+
+    /// FrecencyBooster.Parameters.resolved: full-screen effects have their
+    /// own; an item with a calendar tag that is not a season gets the
+    /// special-day ones, whether or not the tag matches today.
+    static func parameters(for category: RelevancyCategory, calendarTags: Set<String>) -> FrecencyParameters {
+        if category == .sceneFullscreenEffectVisitor { return .fullscreenEffect }
+        let special = calendarTags.contains { RelevancyBoosts.CalendarEventCategory(event: $0) != .season }
+        return special ? .specialDay : .standard
+    }
+
+    private static func index(_ value: Int, count: Int) -> Int {
+        min(max(0, value), count - 1)
+    }
+}
+
+/// How tvOS's TransitionCoordinator picks the wipe between an IdleScene and
+/// an ActiveScene (IdleCharacterUI, tvOS 27.3):
+/// 1. the ActiveScene's categories; after `maxConsecutiveTransitionsPreventingIdleSceneChange`
+///    wipes in a row that kept the room, those that keep it are dropped;
+/// 2. categories whose Reveal pose played last time are dropped, unless
+///    that leaves none or there was only one;
+/// 3. every pair of what is left is scored, and the best one wins, a tie
+///    by chance;
+/// 4. the category is picked by chance among those that hold that pair.
+public enum SceneTransitionChooser {
+    public static let maxConsecutiveTransitionsPreventingIdleSceneChange = 3
+    /// WeatherBooster: a weather entry that matches today's condition
+    /// multiplies the score by 1.8 when yesterday's condition was another,
+    /// by 1 when it was the same. A matching time of day multiplies it by 1.
+    public static let weatherNewBoost = RelevancyBoosts.weatherNew
+    public static let weatherOldBoost = RelevancyBoosts.weatherOld
+
+    /// `candidates` hold only wipes that are relevant and playable now.
+    /// `pairScore` is a pair's score before ties; `randomIndex(n)` returns
+    /// a number below n.
+    public static func choose(
+        from candidates: [SceneTransitionSelection],
+        consecutiveTransitionsPreventingIdleSceneChange: Int,
+        requiresSceneChange: Bool,
+        lastRevealPoseID: String?,
+        pairScore: (String) -> Double,
+        randomIndex: (Int) -> Int
+    ) -> SceneTransitionSelection? {
+        var remaining = candidates
+        if requiresSceneChange
+            || consecutiveTransitionsPreventingIdleSceneChange >= maxConsecutiveTransitionsPreventingIdleSceneChange {
+            remaining.removeAll { $0.preventsIdleSceneChange }
+        }
+        if let lastRevealPoseID, Set(remaining.map(\.categoryID)).count > 1 {
+            let fresh = remaining.filter { !$0.revealCharacterPoseIDs.contains(lastRevealPoseID) }
+            if !fresh.isEmpty { remaining = fresh }
+        }
+        let pairIDs = Set(remaining.map(\.pairID)).sorted()
+        guard !pairIDs.isEmpty else { return nil }
+        let scores = pairIDs.map { max(0, pairScore($0)) }
+        let best = scores.max() ?? 0
+        // Every pair fully deboosted: tvOS falls back to any of them.
+        let winners = best > 0
+            ? zip(pairIDs, scores).filter { $0.1 >= best * (1 - 1e-6) }.map(\.0)
+            : pairIDs
+        let pairID = winners[index(randomIndex(winners.count), count: winners.count)]
+        let categories = remaining.filter { $0.pairID == pairID }.sorted { $0.categoryID < $1.categoryID }
+        return categories[index(randomIndex(categories.count), count: categories.count)]
+    }
+
+    /// The pair's relevancy factor: nil when the pair is not eligible now.
+    public static func relevancyFactor(
+        of pair: AssetRecord, context: SelectionContext, yesterdaysWeather: Set<String>?
+    ) -> Double? {
+        RelevancyScorer().boost(
+            pair, category: .sceneTransition, context: context, yesterdaysWeather: yesterdaysWeather
+        )?.factor
+    }
+
+    private static func index(_ value: Int, count: Int) -> Int {
+        min(max(0, value), count - 1)
+    }
+}
+
 /// One still scene of the wallpaper's power saving mode: an IdleScene with
 /// its palette and the character resting in a base pose.
 public struct StillSceneChoice: Codable, Sendable, Equatable {

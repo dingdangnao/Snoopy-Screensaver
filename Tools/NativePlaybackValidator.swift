@@ -127,14 +127,13 @@ enum NativePlaybackValidator {
             errors.append("\(visitor.id): visitor media unavailable")
         }
 
-        let state = PlaybackSessionState()
+        var state = PlaybackSessionState()
         for seed in UInt64(0)..<200 {
             if !(5...10).contains(state.loopCount(seed: seed)) { errors.append("phased loop out of range") }
-            if !(6...10).contains(state.basePoseLoopCount(seed: seed)) { errors.append("base pose loop out of range") }
-            if !(2...4).contains(state.additionalPoseLoopCount(seed: seed)) { errors.append("additional pose loop out of range") }
-            if !(4...7).contains(state.sustainedAdditionalPoseLoopCount(seed: seed)) { errors.append("sustained AP loop out of range") }
-            if !(2...3).contains(state.restingLoopCount(seed: seed)) { errors.append("resting loop out of range") }
-            if !(2...4).contains(state.visitorLoopCount(seed: seed)) { errors.append("visitor loop out of range") }
+            if !(12...32).contains(state.basePoseDuration(remainingIdleSceneTime: nil, seed: seed)) { errors.append("base pose duration out of range") }
+            if !(12...17).contains(state.additionalPoseDuration(seed: seed)) { errors.append("additional pose duration out of range") }
+            if !(13...21).contains(state.characterMomentDuration(seed: seed)) { errors.append("moment duration out of range") }
+            if !(18...45).contains(state.visitorDuration(isWeather: seed % 2 == 0, seed: seed)) { errors.append("visitor duration out of range") }
         }
 
         let result: [String: Any] = [

@@ -203,6 +203,8 @@ final class SnoopySaverView: ScreenSaverView {
         /// Where the leader's ActiveScene movie stood at an uptime, added once
         /// it plays; a display joining mid-movie starts its copy from there.
         var activeVideoAnchor: ActiveVideoAnchor?
+        /// "Next scene" asked for a new action in the room; absent from earlier versions.
+        var nextActionRequested: Bool?
         /// The IdleScene layers that outlive single decisions, as the leader
         /// shows them; a joining display starts its own copies in step.
         var layerAnchor: LayerAnchor?
@@ -326,6 +328,9 @@ final class SnoopySaverView: ScreenSaverView {
     private var visitorScheduleTimes: [TimeInterval] = []
     private var nextVisitorScheduleIndex = 0
     private var idleSceneChangeRequested = false
+    /// "Next scene" in an IdleScene asked for a new action in the same room:
+    /// at the character's next rest an AP or moment follows, not a base pose.
+    private var nextActionRequested = false
     private var hasPlayedInitialActiveScene = false
     private var player: AVPlayer?
     private var playerLayer: AVPlayerLayer?
@@ -942,6 +947,7 @@ final class SnoopySaverView: ScreenSaverView {
         visitorScheduleTimes.removeAll()
         nextVisitorScheduleIndex = 0
         idleSceneChangeRequested = false
+        nextActionRequested = false
         hasPlayedInitialActiveScene = false
         holdingActiveFrameForIdleEntry = false
         synchronizedContext = nil
@@ -1167,6 +1173,7 @@ final class SnoopySaverView: ScreenSaverView {
             pendingOutroAssetID: pendingOutroAssetID, requestedIdleEntryMovieTime: requestedIdleEntryMovieTime
         )
         snapshot.layerAnchor = currentLayerAnchor()
+        snapshot.nextActionRequested = nextActionRequested
         synchronizedContext = context
         synchronizedDecisionUptime = uptime
         publishedDisplaySnapshot = snapshot
@@ -1258,6 +1265,7 @@ final class SnoopySaverView: ScreenSaverView {
         visitorScheduleTimes = snapshot.visitorScheduleTimes
         nextVisitorScheduleIndex = snapshot.nextVisitorScheduleIndex
         idleSceneChangeRequested = snapshot.idleSceneChangeRequested
+        nextActionRequested = snapshot.nextActionRequested ?? false
         hasPlayedInitialActiveScene = snapshot.hasPlayedInitialActiveScene
         holdingActiveFrameForIdleEntry = snapshot.holdingActiveFrameForIdleEntry
         switch snapshot.event {
@@ -1863,7 +1871,9 @@ final class SnoopySaverView: ScreenSaverView {
         let weather = override.map { Set([$0]) } ?? Set(snapshot?.schedulingConditions(at: now) ?? [])
         return SelectionContext(
             date: now,
-            timeOfDay: currentTimeOfDay(at: now),
+            timeOfDay: SnoopyCalendarResolver.timeOfDay(
+                for: now, sunrise: snapshot?.sunrise, sunset: snapshot?.sunset
+            ),
             routine: SnoopyCalendarResolver.routine(for: now),
             routineConditions: SnoopyCalendarResolver.routineConditions(for: now),
             weatherConditions: weather,
@@ -2008,12 +2018,19 @@ final class SnoopySaverView: ScreenSaverView {
         idleSceneAnimationCount = 0
         idleSceneTargetAnimationCount = ProcessInfo.processInfo.environment["SNOOPY_TEST_IDLE_ROTATION_COUNT"]
             .flatMap(Int.init) ?? .max
-        idleSceneTargetDuration = ProcessInfo.processInfo.environment["SNOOPY_TEST_IDLE_ROTATION_SECONDS"]
-            .flatMap(Double.init) ?? 240
+        let residency = sessionState.beginIdleSceneResidency(seed: seed)
+        seed &+= 1
         sessionState.resetCharacterMix()
-        visitorScheduleTimes = PlaybackSessionState.visitorSchedule(
-            targetDuration: idleSceneTargetDuration, seed: seed
-        )
+        if let testSeconds = ProcessInfo.processInfo.environment["SNOOPY_TEST_IDLE_ROTATION_SECONDS"]
+            .flatMap(Double.init) {
+            idleSceneTargetDuration = testSeconds
+            visitorScheduleTimes = PlaybackSessionState.visitorSchedule(
+                idleSceneDuration: testSeconds, count: residency.visitorTimes.count
+            ).times
+        } else {
+            idleSceneTargetDuration = residency.duration
+            visitorScheduleTimes = residency.visitorTimes
+        }
         nextVisitorScheduleIndex = 0
         idleSceneChangeRequested = false
         NSLog("SnoopyTVScreenSaver: begin idle scene %@ targetDuration=%.0f visitorSchedule=%@",
@@ -2022,6 +2039,7 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func clearIdleSceneState() {
+        nextActionRequested = false
         sessionState.currentIdleSceneID = nil
         sessionState.currentBasePoseID = nil
         idleSceneStartedAt = nil
@@ -2055,14 +2073,24 @@ final class SnoopySaverView: ScreenSaverView {
             }
             guard let player, player.rate > 0 else { return }
             beginPendingIdleEntryTransition(at: player.currentTime().seconds + Self.requestedIdleEntryLead)
-        } else if sessionState.currentIdleSceneID != nil, pendingSceneStages.isEmpty, !idleSceneChangeRequested {
-            // The residency is over, and the wipe out of it has to change the
-            // room: after a dream that returns here nothing would have moved on.
-            idleSceneChangeRequested = true
-            idleSceneTargetDuration = 0
-            consecutiveTransitionsPreventingIdleSceneChange = max(2, consecutiveTransitionsPreventingIdleSceneChange)
-            NSLog("SnoopyTVScreenSaver: next scene requested in idle scene %@ during %@",
-                  sessionState.currentIdleSceneID ?? "", currentAssetID ?? "")
+        } else if sessionState.currentIdleSceneID != nil, pendingSceneStages.isEmpty,
+                  !idleSceneChangeRequested, !nextActionRequested {
+            // Something new follows on from where the character is, with no
+            // cut: as often as not a new action in this room, otherwise a
+            // movie through whichever wipe the chooser draws, a dream or
+            // story included, as when the residency ends. Forcing a
+            // room-changing wipe here left only the two RealWorld wipes.
+            let toNewAction = PlaybackSessionState.mixedIndex(seed: seed, count: 2) == 1
+            seed &+= 1
+            if toNewAction {
+                nextActionRequested = true
+            } else {
+                idleSceneChangeRequested = true
+                idleSceneTargetDuration = 0
+            }
+            NSLog("SnoopyTVScreenSaver: next scene requested in idle scene %@ during %@; next=%@",
+                  sessionState.currentIdleSceneID ?? "", currentAssetID ?? "",
+                  toNewAction ? "new action" : "active scene")
             endIdleCompositeEarly()
         }
     }
@@ -2100,25 +2128,51 @@ final class SnoopySaverView: ScreenSaverView {
               now, visitorSeconds, cut.outroAssetID ?? "none")
     }
 
-    private func sessionChoice(from assets: [AssetRecord], pool: String, context: SelectionContext) -> AssetRecord? {
-        let policy = SelectionPolicy()
-        var weighted = policy.weightedAssets(
-            from: assets, context: context, memory: memory, pool: pool
+    /// tvOS's RelevancyEngine: the best-scored candidate, a tie by chance
+    /// (see `RelevancyEngine`). `minimumScore` is for character animations.
+    private func sessionChoice(
+        from assets: [AssetRecord], pool: String, context: SelectionContext, minimumScore: Double = 0
+    ) -> AssetRecord? {
+        let yesterdaysWeather = recordAndRecallWeather(context)
+        let history = memory
+        let selected = RelevancyEngine.choose(
+            from: assets, pool: pool, context: context, memory: history,
+            yesterdaysWeather: yesterdaysWeather, minimumScore: minimumScore,
+            randomIndex: { count in
+                defer { self.seed &+= 1 }
+                return PlaybackSessionState.mixedIndex(seed: self.seed, count: count)
+            }
         )
-        let recentLimit = policy.recentLimit(for: pool, candidateCount: weighted.count)
-        let persistedRecent = Set(memory.recentIDs(in: pool, limit: recentLimit))
-        let fresh = weighted.filter { !persistedRecent.contains($0.asset.id) }
-        if !fresh.isEmpty {
-            weighted = fresh
-        } else if let lastID = memory.lastSelectedID(in: pool), weighted.count > 1 {
-            weighted.removeAll { $0.asset.id == lastID }
-        }
-        defer { seed &+= 1 }
-        let selected = sessionState.chooseWeighted(from: weighted, pool: pool, seed: seed)
         if let selected {
-            memory.record(selected.id, in: pool, recentLimit: recentLimit)
+            let candidateCount = Set(assets.map(\.id)).count
+            RelevancyEngine.record(
+                selected, pool: pool, at: context.date, memory: &memory,
+                recentLimit: SelectionPolicy().recentLimit(for: pool, candidateCount: candidateCount)
+            )
         }
         return selected
+    }
+
+    /// tvOS picks the next base pose, and a wipe's character pose, by chance.
+    private func randomChoice(from assets: [AssetRecord], pool: String) -> AssetRecord? {
+        var seen = Set<String>()
+        let unique = assets.filter { seen.insert($0.id).inserted }.sorted { $0.id < $1.id }
+        guard !unique.isEmpty else { return nil }
+        defer { seed &+= 1 }
+        let selected = unique[PlaybackSessionState.mixedIndex(seed: seed, count: unique.count)]
+        memory.record(
+            selected.id, in: pool,
+            recentLimit: SelectionPolicy().recentLimit(for: pool, candidateCount: unique.count)
+        )
+        return selected
+    }
+
+    /// Remembers today's weather and returns yesterday's, for the
+    /// WeatherBooster.
+    private func recordAndRecallWeather(_ context: SelectionContext) -> Set<String>? {
+        memory.recordWeather(context.weatherConditions, onDay: Self.dayKey(for: context.date))
+        return Calendar.current.date(byAdding: .day, value: -1, to: context.date)
+            .map(Self.dayKey).flatMap { memory.weather(onDay: $0) }
     }
 
     private func playRandomVideo(from store: AssetStore, context: SelectionContext) -> Bool {
@@ -2140,12 +2194,12 @@ final class SnoopySaverView: ScreenSaverView {
         }
         // `preventsIdleSceneChange` only means that an already-mounted room
         // must be retained. It does not forbid that transition from creating
-        // the first IdleScene. For later 240s rotations, let authored dream /
-        // story transitions retain the room at most twice, then force one of
-        // the scene-changing RealWorld transitions so houses still rotate.
-        // "Next scene" asks for the same right away (advanceToNextScene).
+        // the first IdleScene. As in tvOS, three dream / story transitions in
+        // a row may keep the room; then a scene-changing RealWorld transition
+        // must follow. "Next scene" asks for one right away (advanceToNextScene).
         var requiresNewIdle = hasOutgoingIdle && idleSceneChangeRequested
-            && consecutiveTransitionsPreventingIdleSceneChange >= 2
+            && consecutiveTransitionsPreventingIdleSceneChange
+                >= SceneTransitionChooser.maxConsecutiveTransitionsPreventingIdleSceneChange
         if requiresNewIdle, let graph = playbackGraph {
             let sceneChanging = candidates.filter { active in
                 graph.transitionCandidates(for: active).contains {
@@ -2167,7 +2221,7 @@ final class SnoopySaverView: ScreenSaverView {
             let basePoses = store.eligible(store.playableAssets(), on: context.date).filter {
                 $0.kind == "characterBasePose"
             }
-            guard let targetPose = sessionChoice(from: basePoses, pool: "basePoses", context: context),
+            guard let targetPose = randomChoice(from: basePoses, pool: "basePoses"),
                   let entrySequence = playbackGraph?.idleEntrySequence(to: targetPose.id) else {
                 return false
             }
@@ -2554,118 +2608,54 @@ final class SnoopySaverView: ScreenSaverView {
         }
     }
 
+    /// The choice tvOS's TransitionCoordinator makes (SceneTransitionChooser).
+    /// Pairs are scored by their relevancy factor and by frecency; the
+    /// category, and with it the Reveal pose, is then a plain chance.
     private func chooseSceneTransition(
         for activeScene: AssetRecord, context: SelectionContext, from store: AssetStore,
         requiresSceneChange: Bool
     ) -> SceneTransitionSelection? {
         guard let graph = playbackGraph else { return nil }
-        let scorer = RelevancyScorer()
-        // Preferences below choose among the wipes that are relevant now;
-        // they must not leave an irrelevant one as the only candidate.
-        var allCandidates = graph.transitionCandidates(for: activeScene).filter {
+        var candidates = graph.transitionCandidates(for: activeScene).filter {
             sceneTransitionIsRelevant($0, context: context) && sceneTransitionIsPlayable($0, from: store)
         }
         if let forcedPairID = ProcessInfo.processInfo.environment["SNOOPY_FORCE_TRANSITION_PAIR_ID"] {
-            allCandidates = allCandidates.filter { $0.pairID == forcedPairID }
+            candidates = candidates.filter { $0.pairID == forcedPairID }
         }
-        guard !allCandidates.isEmpty else { return nil }
-        if requiresSceneChange {
-            allCandidates = allCandidates.filter { !$0.preventsIdleSceneChange }
-            guard !allCandidates.isEmpty else { return nil }
-        }
-        if consecutiveTransitionsPreventingIdleSceneChange >= 2 {
-            let sceneChanging = allCandidates.filter { !$0.preventsIdleSceneChange }
-            if !sceneChanging.isEmpty { allCandidates = sceneChanging }
-        }
-        if let lastRevealTransitionPoseID {
-            let freshPose = allCandidates.filter { !$0.revealCharacterPoseIDs.contains(lastRevealTransitionPoseID) }
-            if !freshPose.isEmpty { allCandidates = freshPose }
-        }
-        var candidates = allCandidates.filter { candidate in
-            guard let pair = graph.assetsByID[candidate.pairID] else { return false }
-            return scorer.relevanceScore(pair, context: context) != nil
-        }
-        guard !candidates.isEmpty else { return nil }
-
-        // Pick the real TM artwork family first. The manifest has many pair
-        // references, but weather/time variants often point at the same mask
-        // files; pair-only recency therefore kept showing Clock/Horizontal.
-        let families = Dictionary(grouping: candidates, by: \SceneTransitionSelection.parameterFamilyID)
-        let recentFamilies = Set(memory.recentIDs(in: "sceneTransitionParameterFamilies"))
-        let freshFamilyIDs = families.keys.filter { !recentFamilies.contains($0) }
-        var familyIDs = freshFamilyIDs.isEmpty ? Array(families.keys) : freshFamilyIDs
-        if freshFamilyIDs.isEmpty,
-           let lastFamilyID = memory.lastSelectedID(in: "sceneTransitionParameterFamilies"),
-           familyIDs.count > 1 {
-            familyIDs.removeAll { $0 == lastFamilyID }
-        }
-        familyIDs.sort()
-        guard !familyIDs.isEmpty else { return nil }
-
-        func relevanceWeight(for candidate: SceneTransitionSelection) -> Int {
-            guard let pair = graph.assetsByID[candidate.pairID],
-                  let relevance = scorer.relevanceScore(pair, context: context) else { return 0 }
-            switch relevance {
-            case 65...: return 8
-            case 25...: return 4
-            case 1...: return 2
-            default: return 1
+        let yesterdaysWeather = recordAndRecallWeather(context)
+        let pool = Self.sceneTransitionPairPool
+        let history = memory
+        let selected = SceneTransitionChooser.choose(
+            from: candidates,
+            consecutiveTransitionsPreventingIdleSceneChange: consecutiveTransitionsPreventingIdleSceneChange,
+            requiresSceneChange: requiresSceneChange,
+            lastRevealPoseID: lastRevealTransitionPoseID,
+            pairScore: { pairID in
+                guard let pair = graph.assetsByID[pairID],
+                      let relevancy = SceneTransitionChooser.relevancyFactor(
+                        of: pair, context: context, yesterdaysWeather: yesterdaysWeather
+                      ) else { return 0 }
+                return relevancy * Frecency.factor(for: pairID, in: pool, memory: history, now: context.date)
+            },
+            randomIndex: { count in
+                defer { self.seed &+= 1 }
+                return PlaybackSessionState.mixedIndex(seed: self.seed, count: count)
             }
-        }
-
-        let familyWeights = familyIDs.map { familyID in
-            families[familyID, default: []].map(relevanceWeight).max() ?? 1
-        }
-        let totalFamilyWeight = familyWeights.reduce(0, +)
-        var familyTicket = Int(PlaybackSessionState.mixedIndex(
-            seed: seed, count: max(1, totalFamilyWeight)
-        ))
-        var selectedFamilyID = familyIDs[0]
-        for (familyID, weight) in zip(familyIDs, familyWeights) {
-            if familyTicket < weight {
-                selectedFamilyID = familyID
-                break
-            }
-            familyTicket -= weight
-        }
-
-        candidates = families[selectedFamilyID, default: []]
-        let recentRevealPoseIDs = Set(memory.recentIDs(in: "sceneTransitionPoses.reveal"))
-        let recentTransitionCategoryIDs = Set(memory.recentIDs(in: "sceneTransitionCategories"))
-        let recentPairIDs = Set(memory.recentIDs(in: "sceneTransitionPairs"))
-            .union(sessionState.recentTransitionPairIDs)
-        let freshCandidates = candidates.filter { candidate in
-            !recentPairIDs.contains(candidate.pairID)
-                && !recentTransitionCategoryIDs.contains(candidate.categoryID)
-                && candidate.revealCharacterPoseIDs.allSatisfy { !recentRevealPoseIDs.contains($0) }
-        }
-        if !freshCandidates.isEmpty { candidates = freshCandidates }
-        if let lastPairID = memory.lastSelectedID(in: "sceneTransitionPairs"), candidates.count > 1 {
-            let withoutLast = candidates.filter { $0.pairID != lastPairID }
-            if !withoutLast.isEmpty { candidates = withoutLast }
-        }
-        candidates.sort { ($0.categoryID, $0.pairID) < ($1.categoryID, $1.pairID) }
-        seed &+= 1
-        let totalCandidateWeight = candidates.map(relevanceWeight).reduce(0, +)
-        var candidateTicket = Int(PlaybackSessionState.mixedIndex(
-            seed: seed, count: max(1, totalCandidateWeight)
-        ))
-        var selected = candidates[0]
-        for candidate in candidates {
-            let weight = relevanceWeight(for: candidate)
-            if candidateTicket < weight {
-                selected = candidate
-                break
-            }
-            candidateTicket -= weight
-        }
-        seed &+= 1
-        memory.record(selected.pairID, in: "sceneTransitionPairs")
-        memory.record(selected.categoryID, in: "sceneTransitionCategories")
-        memory.record(selected.parameterFamilyID, in: "sceneTransitionParameterFamilies")
-        NSLog("SnoopyTVScreenSaver: selected transition family=%@ pair=%@ category=%@ availableFamilies=%d",
-              selected.parameterFamilyID, selected.pairID, selected.categoryID, families.count)
+        )
+        guard let selected else { return nil }
+        memory.record(selected.pairID, in: pool)
+        memory.recordPlayTime(selected.pairID, in: pool, at: context.date)
+        lastRevealTransitionPoseID = selected.revealCharacterPoseIDs.first
+        NSLog("SnoopyTVScreenSaver: selected transition pair=%@ category=%@ candidates=%d",
+              selected.pairID, selected.categoryID, candidates.count)
         return selected
+    }
+
+    static let sceneTransitionPairPool = "sceneTransitionPairs"
+
+    private static func dayKey(for date: Date) -> String {
+        let components = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
     }
 
     private func sceneTransitionIsRelevant(
@@ -2785,12 +2775,9 @@ final class SnoopySaverView: ScreenSaverView {
         let eligiblePoses = poseIDs.compactMap { graph.assetsByID[$0] }.filter {
             $0.transitionPhase == stage.rawValue
         }
-        let selectedPose = sessionChoice(
-            from: eligiblePoses, pool: "sceneTransitionPoses.\(stage.rawValue)", context: context
+        let selectedPose = randomChoice(
+            from: eligiblePoses, pool: "sceneTransitionPoses.\(stage.rawValue)"
         )
-        if stage == .reveal {
-            lastRevealTransitionPoseID = selectedPose?.id
-        }
         // Some dream wipes have no replacement character animation. Their
         // existing RPH and IdleScene must remain visible beneath the mask
         // until the moving ActiveScene has covered them completely.
@@ -3301,31 +3288,44 @@ final class SnoopySaverView: ScreenSaverView {
                 || value.localizedCaseInsensitiveContains("outro")
         }
         let isFrameSequenceProxy = sprites.contains { $0.spriteType == "frameSequence" }
+        // Apple stretches a base pose, an additional pose, a phased moment
+        // and a visitor to a length drawn from its duration pool, repeating
+        // the Loop between Intro and Outro.
+        func filling(_ duration: TimeInterval) -> Int {
+            PhasedTimeline.loopCount(
+                toFill: duration, intro: estimatedDuration(of: intro),
+                loop: estimatedDuration(of: loop), outro: estimatedDuration(of: outro)
+            )
+        }
         let loops: Int
         if let testLoops = ProcessInfo.processInfo.environment["SNOOPY_TEST_COMPOSITE_LOOPS"].flatMap(Int.init) {
             loops = max(1, testLoops)
         } else if asset.kind == "characterBasePose" {
-            loops = sessionState.basePoseLoopCount(seed: seed)
+            let remaining = idleSceneStartedAt.map { idleSceneTargetDuration - (decisionUptime - $0) }
+            loops = filling(sessionState.basePoseDuration(remainingIdleSceneTime: remaining, seed: seed))
         } else if asset.kind == "characterAdditionalPose" {
             // The HEVC-alpha proxy preserves the authored Intro/Loop/Outro
             // split. Apple repeats AP Loop to meet its duration pool; treating
             // every converted HEIC phase as a one-shot produced 1–2s scenes.
-            loops = asset.id.hasPrefix("101_AP00")
-                ? sessionState.sustainedAdditionalPoseLoopCount(seed: seed)
-                : sessionState.additionalPoseLoopCount(seed: seed)
+            loops = filling(sessionState.additionalPoseDuration(seed: seed))
         } else if isFrameSequenceProxy {
             // HEIC sequences remain authored one-shots even when their
             // metadata happens to contain named phase folders. The HEVC-alpha
             // proxy is only a lower-CPU transport for that exact frame list.
             loops = 1
         } else if hasExplicitPhases, visitorLoop {
-            loops = sessionState.visitorLoopCount(seed: seed)
+            loops = filling(sessionState.visitorDuration(
+                isWeather: RelevancyScorer().isWeatherItem(asset), seed: seed
+            ))
+        } else if hasExplicitPhases, asset.kind == "characterMoment" {
+            loops = filling(sessionState.characterMomentDuration(seed: seed))
         } else if hasExplicitPhases {
             // Native MOV animations repeat only their Loop phase; Intro and
             // Outro remain one-shot.
             loops = sessionState.loopCount(seed: seed)
         } else if repeatOneShot {
-            loops = sessionState.restingLoopCount(seed: seed)
+            let remaining = idleSceneStartedAt.map { idleSceneTargetDuration - (decisionUptime - $0) }
+            loops = filling(sessionState.basePoseDuration(remainingIdleSceneTime: remaining, seed: seed))
         } else {
             loops = 1
         }
@@ -3459,7 +3459,7 @@ final class SnoopySaverView: ScreenSaverView {
         let pieceEnds = (seamlessItem.asset as? AVComposition)?.tracks(withMediaType: .video).first?
             .segments.map(\.timeMapping.target.end) ?? []
         compositeTimeline = pieceEnds.count == plan.roles.count ? (pieceEnds, plan.roles) : nil
-        if idleSceneChangeRequested, pendingSceneStages.isEmpty { endIdleCompositeEarly() }
+        if idleSceneChangeRequested || nextActionRequested, pendingSceneStages.isEmpty { endIdleCompositeEarly() }
 
         // Short BP_To_BP and reaction clips can finish almost completely
         // before an unprimed AVPlayerLayer presents its first drawable. Require
@@ -4011,7 +4011,7 @@ final class SnoopySaverView: ScreenSaverView {
            let current = posePool.first(where: { $0.id == currentID }) {
             pose = current
         } else {
-            guard let selected = sessionChoice(from: posePool, pool: "basePoses", context: context) else { return false }
+            guard let selected = randomChoice(from: posePool, pool: "basePoses") else { return false }
             pose = selected
             sessionState.currentBasePoseID = selected.id
         }
@@ -4056,7 +4056,7 @@ final class SnoopySaverView: ScreenSaverView {
         } else if forcedCharacterKind == "moment" {
             requestedActionKind = "characterMoment"
         } else {
-            var available: Set<CharacterAnimationKind> = [.basePose]
+            var available: Set<CharacterAnimationKind> = nextActionRequested ? [] : [.basePose]
             if additionalActions.contains(where: {
                 playbackGraph?.animationQueue(currentPoseID: pose.id, target: $0) != nil
             }) {
@@ -4067,6 +4067,7 @@ final class SnoopySaverView: ScreenSaverView {
             }) {
                 available.insert(.moment)
             }
+            if nextActionRequested, available.isEmpty { available = [.basePose] }
             switch sessionState.nextCharacterAnimationKind(available: available, seed: seed) {
             case .additionalPose: requestedActionKind = "characterAdditionalPose"
             case .moment: requestedActionKind = "characterMoment"
@@ -4088,8 +4089,10 @@ final class SnoopySaverView: ScreenSaverView {
             allActions = allActions.filter { $0.id == forcedID }
         }
         let sequence = characterAnimationSequence(
-            startingAt: pose.id, actions: allActions, context: coupledContext
+            startingAt: pose.id, actions: allActions, context: coupledContext,
+            minimumScore: nextActionRequested ? 0 : RelevancyEngine.minimumAnimationScore
         )
+        nextActionRequested = false
         if let sequence {
             return playCharacterSequence(
                 sequence, idle: idle,
@@ -4125,14 +4128,16 @@ final class SnoopySaverView: ScreenSaverView {
     /// started at the current pose made every A node favor the same outgoing
     /// edge and left BP_A_To_BP_B/C assets unused.
     private func characterAnimationSequence(
-        startingAt startPoseID: String, actions: [AssetRecord], context: SelectionContext
+        startingAt startPoseID: String, actions: [AssetRecord], context: SelectionContext,
+        minimumScore: Double = RelevancyEngine.minimumAnimationScore
     ) -> CharacterPlaybackSequence? {
         guard let graph = playbackGraph else { return nil }
         let reachable = actions.filter {
             graph.actionSequence(currentPoseID: startPoseID, target: $0) != nil
         }
         guard let target = sessionChoice(
-            from: reachable, pool: "characterActions", context: context
+            from: reachable, pool: "characterActions", context: context,
+            minimumScore: minimumScore
         ), let sequence = graph.actionSequence(currentPoseID: startPoseID, target: target) else {
             return nil
         }
@@ -4810,15 +4815,6 @@ final class SnoopySaverView: ScreenSaverView {
         let stem = URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent
         let digits = stem.reversed().prefix { $0.isNumber }.reversed()
         return Int(String(digits)) ?? 0
-    }
-
-    private func currentTimeOfDay(at date: Date) -> String {
-        switch Calendar.current.component(.hour, from: date) {
-        case 6..<12: return "morning"
-        case 12..<18: return "afternoon"
-        case 18..<23: return "evening"
-        default: return "lateNight"
-        }
     }
 
     private func loadSelectionMemory() {

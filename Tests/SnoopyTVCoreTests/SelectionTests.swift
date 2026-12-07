@@ -514,11 +514,6 @@ final class SelectionTests: XCTestCase {
         XCTAssertNotEqual(afterReset, firstCycle.last)
         XCTAssertTrue((5...10).contains(state.loopCount(seed: 1)))
         XCTAssertEqual(Set((0..<128).map { state.loopCount(seed: UInt64($0)) }), Set(5...10))
-        XCTAssertEqual(Set((0..<128).map { state.basePoseLoopCount(seed: UInt64($0)) }), Set(6...10))
-        XCTAssertEqual(Set((0..<128).map { state.additionalPoseLoopCount(seed: UInt64($0)) }), Set(2...4))
-        XCTAssertEqual(Set((0..<128).map { state.sustainedAdditionalPoseLoopCount(seed: UInt64($0)) }), Set(4...7))
-        XCTAssertEqual(Set((0..<128).map { state.restingLoopCount(seed: UInt64($0)) }), Set(2...3))
-        XCTAssertEqual(Set((0..<128).map { state.visitorLoopCount(seed: UInt64($0)) }), Set(2...4))
     }
 
     func testAppleCharacterDurationRatiosAndForcedBasePoseReturn() {
@@ -539,14 +534,78 @@ final class SelectionTests: XCTestCase {
         XCTAssertEqual(PlaybackSessionState.targetCharacterRatios[.moment], 0.09)
     }
 
-    func testAppleVisitorScheduleUsesThreeNonOverlappingSlots() {
-        let times = PlaybackSessionState.visitorSchedule(seed: 42)
-        XCTAssertEqual(times.count, 3)
-        XCTAssertTrue((10.0...38.334).contains(times[0]))
-        XCTAssertTrue((83.333...111.667).contains(times[1]))
-        XCTAssertTrue((156.666...185.0).contains(times[2]))
-        XCTAssertGreaterThanOrEqual(times[1] - times[0], 45)
-        XCTAssertGreaterThanOrEqual(times[2] - times[1], 45)
+    func testAppleVisitorScheduleCentresVisitorsInBlocks() {
+        // 360 s, 3 visitors, no jitter: bounds 10...350, blocks of 103.33 s.
+        let schedule = PlaybackSessionState.visitorSchedule(idleSceneDuration: 360, count: 3)
+        XCTAssertEqual(schedule.effectiveMaximumDuration, 45)
+        XCTAssertEqual(schedule.times.count, 3)
+        let block = 340.0 / 3 - 10
+        for (index, time) in schedule.times.enumerated() {
+            XCTAssertEqual(time, 10 + Double(index) * block + (block - 45) / 2, accuracy: 1e-9)
+        }
+        // A short scene fits fewer, shorter visitor blocks.
+        let short = PlaybackSessionState.visitorSchedule(idleSceneDuration: 60, count: 4)
+        XCTAssertEqual(short.times.count, 4)
+        XCTAssertEqual(short.effectiveMaximumDuration, 10)
+        XCTAssertTrue(PlaybackSessionState.visitorSchedule(idleSceneDuration: 20, count: 3).times.isEmpty)
+    }
+
+    func testIdleSceneResidenciesFollowApplesDefaults() {
+        var state = PlaybackSessionState()
+        let first = state.beginIdleSceneResidency(seed: 1)
+        XCTAssertEqual(first.duration, 240)
+        XCTAssertTrue((2...3).contains(first.visitorTimes.count))
+        var laterCounts: [Int] = []
+        for seed in UInt64(2)..<12 {
+            let later = state.beginIdleSceneResidency(seed: seed)
+            XCTAssertEqual(later.duration, 360)
+            laterCounts.append(later.visitorTimes.count)
+            XCTAssertTrue(later.visitorTimes.allSatisfy { (10...350).contains($0) })
+        }
+        // The visitor-count bag holds 3, 3, 3, 4, 4: two passes give each twice over.
+        XCTAssertEqual(laterCounts.filter { $0 == 4 }.count, 4)
+        XCTAssertEqual(laterCounts.filter { $0 == 3 }.count, 6)
+    }
+
+    func testDurationPoolsAlternateShuffleBags() {
+        var pool = DurationPool([[12, 13], [14, 15, 16, 17]])
+        let draws = (0..<12).map { pool.next(seed: UInt64($0)) }
+        let short = stride(from: 0, to: 12, by: 2).map { draws[$0] }
+        let long = stride(from: 1, to: 12, by: 2).map { draws[$0] }
+        XCTAssertTrue(short.allSatisfy { [12, 13].contains($0) })
+        XCTAssertTrue(long.allSatisfy { (14...17).contains($0) })
+        XCTAssertEqual(Set(long.prefix(4)), [14, 15, 16, 17])
+        XCTAssertEqual(Set(short.prefix(2)), [12, 13])
+        XCTAssertEqual(pool.minimum, 12)
+        var empty = DurationPool([])
+        XCTAssertEqual(empty.next(seed: 0), DurationPool.fallbackDuration)
+    }
+
+    func testAnimationDurationsComeFromApplesPools() {
+        var state = PlaybackSessionState()
+        for seed in UInt64(0)..<40 {
+            XCTAssertTrue((12...32).contains(state.basePoseDuration(remainingIdleSceneTime: 100, seed: seed)))
+            XCTAssertTrue((12...17).contains(state.additionalPoseDuration(seed: seed)))
+            XCTAssertTrue((13...21).contains(state.characterMomentDuration(seed: seed)))
+            XCTAssertTrue((18...32).contains(state.visitorDuration(isWeather: false, seed: seed)))
+            XCTAssertTrue((35...45).contains(state.visitorDuration(isWeather: true, seed: seed)))
+        }
+        // The final base pose fills what is left of the IdleScene.
+        XCTAssertEqual(state.basePoseDuration(remainingIdleSceneTime: 18, seed: 0), 18)
+        XCTAssertEqual(state.basePoseDuration(remainingIdleSceneTime: 3, seed: 0), 12)
+        XCTAssertEqual(PhasedTimeline.loopCount(toFill: 20, intro: 2, loop: 4, outro: 2), 4)
+        XCTAssertEqual(PhasedTimeline.loopCount(toFill: 2, intro: 2, loop: 4, outro: 2), 1)
+    }
+
+    func testSessionStateWithoutTimingStillDecodes() throws {
+        // A fresh state encodes like one of an earlier version: no timing key.
+        let data = try JSONEncoder().encode(PlaybackSessionState())
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("timing"))
+        var state = try JSONDecoder().decode(PlaybackSessionState.self, from: data)
+        XCTAssertEqual(state.beginIdleSceneResidency(seed: 0).duration, 240)
+        let round = try JSONDecoder().decode(PlaybackSessionState.self, from: JSONEncoder().encode(state))
+        var copy = round
+        XCTAssertEqual(copy.beginIdleSceneResidency(seed: 0).duration, 360)
     }
 
     func testPlaybackGraphFollowsPoseEdgesAndTransitionCategories() {
@@ -875,5 +934,288 @@ final class SelectionTests: XCTestCase {
         XCTAssertTrue(SnoopyPreferences.includesInternalBattery([ups, battery]))
         XCTAssertFalse(SnoopyPreferences.includesInternalBattery([ups]))
         XCTAssertFalse(SnoopyPreferences.includesInternalBattery([]))
+    }
+}
+
+final class SceneTransitionChooserTests: XCTestCase {
+    private func wipe(_ category: String, _ pair: String, reveal: String? = nil,
+                      keepsRoom: Bool = false) -> SceneTransitionSelection {
+        SceneTransitionSelection(categoryID: category, pairID: pair, hideParametersID: pair + "Hide",
+                                 revealParametersID: pair + "Reveal", hideCharacterPoseIDs: [],
+                                 revealCharacterPoseIDs: reveal.map { [$0] } ?? [],
+                                 preventsIdleSceneChange: keepsRoom)
+    }
+
+    private let wipes: [SceneTransitionSelection] = [
+        SceneTransitionSelection(categoryID: "RealWorldOne", pairID: "Clock", hideParametersID: nil,
+                                 revealParametersID: nil, hideCharacterPoseIDs: [],
+                                 revealCharacterPoseIDs: ["ST001"], preventsIdleSceneChange: false),
+        SceneTransitionSelection(categoryID: "RealWorldTwo", pairID: "Clock", hideParametersID: nil,
+                                 revealParametersID: nil, hideCharacterPoseIDs: [],
+                                 revealCharacterPoseIDs: ["ST005"], preventsIdleSceneChange: false),
+        SceneTransitionSelection(categoryID: "DayDream", pairID: "Bubble", hideParametersID: nil,
+                                 revealParametersID: nil, hideCharacterPoseIDs: [],
+                                 revealCharacterPoseIDs: ["ST002"], preventsIdleSceneChange: true),
+    ]
+
+    private func choose(_ candidates: [SceneTransitionSelection], consecutive: Int = 0,
+                        requiresSceneChange: Bool = false, lastReveal: String? = nil,
+                        scores: [String: Double] = [:], random: Int = 0) -> SceneTransitionSelection? {
+        SceneTransitionChooser.choose(
+            from: candidates, consecutiveTransitionsPreventingIdleSceneChange: consecutive,
+            requiresSceneChange: requiresSceneChange, lastRevealPoseID: lastReveal,
+            pairScore: { scores[$0] ?? 1 }, randomIndex: { _ in random }
+        )
+    }
+
+    func testBestScoringPairWins() {
+        XCTAssertEqual(choose(wipes, scores: ["Clock": 0.4, "Bubble": 0.9])?.pairID, "Bubble")
+        XCTAssertEqual(choose(wipes, scores: ["Clock": 1.8, "Bubble": 1])?.pairID, "Clock")
+    }
+
+    func testTieIsDecidedByChance() {
+        XCTAssertEqual(choose(wipes, random: 0)?.pairID, "Bubble")
+        XCTAssertEqual(choose(wipes, random: 1)?.pairID, "Clock")
+    }
+
+    func testCategoryIsChosenByChanceAmongThoseHoldingThePair() {
+        let clockOnly = Array(wipes.prefix(2))
+        XCTAssertEqual(choose(clockOnly, random: 0)?.categoryID, "RealWorldOne")
+        XCTAssertEqual(choose(clockOnly, random: 1)?.categoryID, "RealWorldTwo")
+    }
+
+    func testThreeRoomKeepingWipesInARowForceAChange() {
+        XCTAssertEqual(SceneTransitionChooser.maxConsecutiveTransitionsPreventingIdleSceneChange, 3)
+        let scores = ["Clock": 0.1, "Bubble": 1.0]
+        XCTAssertEqual(choose(wipes, consecutive: 2, scores: scores)?.pairID, "Bubble")
+        XCTAssertEqual(choose(wipes, consecutive: 3, scores: scores)?.pairID, "Clock")
+        XCTAssertEqual(choose(wipes, requiresSceneChange: true, scores: scores)?.pairID, "Clock")
+        XCTAssertNil(choose([wipes[2]], consecutive: 3))
+    }
+
+    func testLastRevealPoseIsAvoidedUnlessNothingElseRemains() {
+        let clockOnly = Array(wipes.prefix(2))
+        XCTAssertEqual(choose(clockOnly, lastReveal: "ST001")?.categoryID, "RealWorldTwo")
+        XCTAssertEqual(choose([wipes[0]], lastReveal: "ST001")?.categoryID, "RealWorldOne")
+    }
+
+    func testFullyDeboostedPairsFallBackToAnyOfThem() {
+        XCTAssertNotNil(choose(wipes, scores: ["Clock": 0, "Bubble": 0]))
+    }
+
+    func testTimeOfDayIsAFilterAndFreshWeatherBoosts() {
+        func pair(_ info: [JSONValue]) -> AssetRecord {
+            AssetRecord(id: "pair", bundle: "bundle", relativePath: "pair", path: nil,
+                        metadataType: "sceneTransitionPair", type: nil, status: nil,
+                        relevancyData: .object(["info": .array(info)]), sprites: [],
+                        integrity: IntegrityRecord(valid: true, metadata: nil, version: nil, status: nil,
+                                                   missingMedia: nil, missingSpriteMedia: nil))
+        }
+        let daytime = pair(["morning", "afternoon"].map { .object(["timeOfDay": .object(["timeOfDay": .string($0)])]) })
+        let fair = pair(["clear", "sunny"].map { .object(["weather": .object(["condition": .string($0)])]) })
+        let morning = SelectionContext(timeOfDay: "morning", weatherConditions: ["clear"])
+        let night = SelectionContext(timeOfDay: "lateNight", weatherConditions: ["clear"])
+        XCTAssertEqual(SceneTransitionChooser.relevancyFactor(of: daytime, context: morning, yesterdaysWeather: nil), 1)
+        XCTAssertNil(SceneTransitionChooser.relevancyFactor(of: daytime, context: night, yesterdaysWeather: nil))
+        XCTAssertEqual(SceneTransitionChooser.relevancyFactor(of: fair, context: morning, yesterdaysWeather: ["rainy"]), 1.8)
+        XCTAssertEqual(SceneTransitionChooser.relevancyFactor(of: fair, context: morning, yesterdaysWeather: ["clear"]), 1)
+        XCTAssertEqual(SceneTransitionChooser.relevancyFactor(of: fair, context: morning, yesterdaysWeather: nil), 1)
+    }
+
+    func testFrecencyExcludesTheLastPairAndRecovers() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        var memory = SelectionMemory()
+        XCTAssertEqual(Frecency.factor(for: "Clock", in: "pairs", memory: memory, now: now), 1)
+        memory.record("Clock", in: "pairs")
+        memory.recordPlayTime("Clock", in: "pairs", at: now)
+        XCTAssertEqual(Frecency.factor(for: "Clock", in: "pairs", memory: memory, now: now), 0)
+        memory.record("Bubble", in: "pairs")
+        memory.recordPlayTime("Bubble", in: "pairs", at: now)
+        let soon = Frecency.factor(for: "Clock", in: "pairs", memory: memory, now: now.addingTimeInterval(600))
+        let later = Frecency.factor(for: "Clock", in: "pairs", memory: memory, now: now.addingTimeInterval(5400))
+        XCTAssertLessThan(soon, later)
+        XCTAssertLessThan(later, 1)
+        XCTAssertEqual(Frecency.factor(for: "Clock", in: "pairs", memory: memory, now: now.addingTimeInterval(7300)), 1)
+    }
+
+    func testPlayTimesAndWeatherSurviveEncoding() throws {
+        var memory = SelectionMemory()
+        memory.recordPlayTime("Clock", in: "pairs", at: Date(timeIntervalSince1970: 100))
+        memory.recordWeather(["rainy"], onDay: "2026-12-06")
+        memory.recordWeather(["clear"], onDay: "2026-12-07")
+        memory.recordWeather(["sunny"], onDay: "2026-12-08")
+        let restored = try JSONDecoder().decode(SelectionMemory.self, from: JSONEncoder().encode(memory))
+        XCTAssertEqual(restored.playTimes(for: "Clock", in: "pairs"), [Date(timeIntervalSince1970: 100)])
+        XCTAssertNil(restored.weather(onDay: "2026-12-06"))
+        XCTAssertEqual(restored.weather(onDay: "2026-12-07"), ["clear"])
+    }
+}
+
+final class RelevancyEngineTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 2_000_000)
+
+    private func item(_ id: String, kind: String = "idleScene", info: [JSONValue] = [],
+                      dependencies: [JSONValue] = []) -> AssetRecord {
+        AssetRecord(id: id, bundle: "bundle", relativePath: id, path: nil, metadataType: kind, type: nil, status: nil,
+                    relevancyData: .object(["info": .array(info), "dependencies": .array(dependencies)]),
+                    sprites: [], integrity: IntegrityRecord(valid: true, metadata: nil, version: nil, status: nil,
+                                                            missingMedia: nil, missingSpriteMedia: nil))
+    }
+
+    private func calendar(_ event: String) -> JSONValue {
+        .object(["calendar": .object(["event": .string(event)])])
+    }
+
+    private func routine(_ value: String) -> JSONValue {
+        .object(["routine": .object(["routine": .string(value)])])
+    }
+
+    private func pick(_ items: [AssetRecord], pool: String = "idle", context: SelectionContext? = nil,
+                      memory: SelectionMemory = SelectionMemory(), minimumScore: Double = 0,
+                      random: Int = 0) -> String? {
+        RelevancyEngine.choose(
+            from: items, pool: pool, context: context ?? SelectionContext(date: now), memory: memory,
+            yesterdaysWeather: nil, minimumScore: minimumScore, randomIndex: { _ in random }
+        )?.id
+    }
+
+    func testCalendarBoostsFollowTheKindOfDate() {
+        let scorer = RelevancyScorer()
+        let context = SelectionContext(date: now, calendarEvents: ["winter", "christmasSeason", "christmas"])
+        func factor(_ event: String, _ category: RelevancyCategory) -> Double? {
+            scorer.boost(item("x", info: [calendar(event)]), category: category, context: context,
+                         yesterdaysWeather: nil)?.factor
+        }
+        XCTAssertEqual(factor("winter", .idleScene), 1)
+        XCTAssertEqual(factor("christmas", .activeScene), 2)
+        XCTAssertEqual(factor("christmasSeason", .idleScene), 1.8)
+        XCTAssertEqual(factor("christmasSeason", .activeScene), 1.2)
+        XCTAssertEqual(factor("christmasSeason", .characterAnimation), 1.5)
+        XCTAssertNil(factor("halloween", .idleScene))
+    }
+
+    func testHourlyEventsAndFulfilledDependenciesBoost() {
+        let scorer = RelevancyScorer()
+        let context = SelectionContext(date: now, hourlyEvents: ["noon"], fulfilledDependencies: ["moon"])
+        let hourly = item("h", info: [.object(["hourlyEvent": .object(["event": .string("noon")])])])
+        let dependent = item("d", dependencies: [.string("moon")])
+        XCTAssertEqual(scorer.boost(hourly, category: .sceneVisitor, context: context, yesterdaysWeather: nil)?.factor, 1.8)
+        XCTAssertEqual(scorer.boost(dependent, category: .sceneVisitor, context: context, yesterdaysWeather: nil)?.factor, 2)
+    }
+
+    func testBestScoreWinsAndTiesGoByChance() {
+        let context = SelectionContext(date: now, calendarEvents: ["christmasSeason"])
+        let items = [item("a"), item("b"), item("festive", info: [calendar("christmasSeason")])]
+        XCTAssertEqual(pick(items, context: context, random: 1), "festive")
+        XCTAssertEqual(pick([item("a"), item("b")], random: 0), "a")
+        XCTAssertEqual(pick([item("a"), item("b")], random: 1), "b")
+    }
+
+    func testPlayedItemsGiveWayUntilTheyRecover() {
+        var memory = SelectionMemory()
+        RelevancyEngine.record(item("a"), pool: "idle", at: now, memory: &memory, recentLimit: 5)
+        RelevancyEngine.record(item("b"), pool: "idle", at: now.addingTimeInterval(60), memory: &memory, recentLimit: 5)
+        let items = [item("a"), item("b"), item("c")]
+        XCTAssertEqual(pick(items, context: SelectionContext(date: now.addingTimeInterval(120)), memory: memory), "c")
+        let later = SelectionContext(date: now.addingTimeInterval(7300))
+        XCTAssertEqual(pick([item("a"), item("b")], context: later, memory: memory), "a")
+    }
+
+    func testGroupRecencyHoldsBackItemsSharingATag() {
+        var memory = SelectionMemory()
+        let lunch = item("lunchA", kind: "idleSceneVisitor", info: [routine("lunch")])
+        RelevancyEngine.record(lunch, pool: "visitors", at: now, memory: &memory, recentLimit: 5)
+        let other = item("lunchB", kind: "idleSceneVisitor", info: [routine("lunch")])
+        let generic = item("plain", kind: "idleSceneVisitor")
+        let context = SelectionContext(date: now.addingTimeInterval(600), routine: "lunch")
+        XCTAssertEqual(pick([other, generic], pool: "visitors", context: context, memory: memory), "plain")
+        // Another category shares the tag globally for fifteen minutes.
+        let scene = item("lunchScene", kind: "activeScene", info: [routine("lunch")])
+        let soon = SelectionContext(date: now.addingTimeInterval(600), routine: "lunch")
+        let late = SelectionContext(date: now.addingTimeInterval(1000), routine: "lunch")
+        let history = memory
+        func score(_ context: SelectionContext) -> Double? {
+            RelevancyEngine.score(scene, pool: "scenes", context: context, memory: history, yesterdaysWeather: nil)
+        }
+        XCTAssertEqual(score(soon), 0.001)
+        XCTAssertEqual(score(late), 1)
+        // Within its own category the group lasts half an hour.
+        let afterHalfHour = SelectionContext(date: now.addingTimeInterval(1900), routine: "lunch")
+        XCTAssertEqual(pick([other, generic], pool: "visitors", context: afterHalfHour, memory: memory, random: 0), "lunchB")
+    }
+
+    func testAnimationsBelowTheThresholdLeaveTheBasePose() {
+        var memory = SelectionMemory()
+        let action = item("AP001", kind: "characterAdditionalPose")
+        RelevancyEngine.record(action, pool: "actions", at: now, memory: &memory, recentLimit: 5)
+        XCTAssertNil(pick([action], pool: "actions", memory: memory, minimumScore: RelevancyEngine.minimumAnimationScore))
+        XCTAssertEqual(pick([action], pool: "actions", memory: memory), "AP001")
+    }
+
+    func testNothingEligibleFallsBackToAGenericItem() {
+        let context = SelectionContext(date: now, calendarEvents: ["summer"])
+        let tagged = item("winterOnly", info: [calendar("winter")])
+        XCTAssertNil(pick([tagged], context: context))
+        XCTAssertEqual(pick([tagged, item("plain")], context: context), "plain")
+    }
+
+    func testRoutineWindowsOverlapAndFollowTheWeek() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func date(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+            // 2026-12-07 is a Monday, 2026-12-12 a Saturday.
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+        }
+        XCTAssertEqual(SnoopyCalendarResolver.routineConditions(for: date(7, 8, 30), calendar: calendar),
+                       ["morning", "goingToSchool", "goingToWork"])
+        XCTAssertEqual(SnoopyCalendarResolver.routineConditions(for: date(12, 8, 30), calendar: calendar),
+                       ["morning", "brunch"])
+        XCTAssertEqual(SnoopyCalendarResolver.routineConditions(for: date(12, 14), calendar: calendar),
+                       ["afternoon", "weekend"])
+        XCTAssertEqual(SnoopyCalendarResolver.routineConditions(for: date(7, 19, 15), calendar: calendar), ["dinner"])
+        XCTAssertEqual(SnoopyCalendarResolver.routineConditions(for: date(7, 19, 45), calendar: calendar), ["bedtime"])
+        XCTAssertEqual(SnoopyCalendarResolver.routineConditions(for: date(7, 2), calendar: calendar), ["lateNight"])
+        XCTAssertEqual(SnoopyCalendarResolver.routine(for: date(7, 23, 30), calendar: calendar), "lateNight")
+    }
+
+    func testTimeOfDayFollowsTheSun() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func at(_ hour: Int, _ minute: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 6, day: 21, hour: hour, minute: minute))!
+        }
+        let rise = at(5), set = at(21)   // solar noon at 13:00
+        XCTAssertEqual(SnoopyCalendarResolver.timeOfDay(for: at(4), sunrise: rise, sunset: set, calendar: calendar), "lateNight")
+        XCTAssertEqual(SnoopyCalendarResolver.timeOfDay(for: at(12, 30), sunrise: rise, sunset: set, calendar: calendar), "morning")
+        XCTAssertEqual(SnoopyCalendarResolver.timeOfDay(for: at(20), sunrise: rise, sunset: set, calendar: calendar), "afternoon")
+        XCTAssertEqual(SnoopyCalendarResolver.timeOfDay(for: at(21, 30), sunrise: rise, sunset: set, calendar: calendar), "evening")
+        // Without sun times: sunrise 7, noon 12, sunset 19.
+        XCTAssertEqual(SnoopyCalendarResolver.timeOfDay(for: at(6), sunrise: nil, sunset: nil, calendar: calendar), "lateNight")
+        XCTAssertEqual(SnoopyCalendarResolver.timeOfDay(for: at(18), sunrise: nil, sunset: nil, calendar: calendar), "afternoon")
+        XCTAssertEqual(SnoopyCalendarResolver.timeOfDay(for: at(19), sunrise: nil, sunset: nil, calendar: calendar), "evening")
+    }
+
+    func testCalendarCategoriesAndFrecencyParameters() {
+        typealias Category = RelevancyBoosts.CalendarEventCategory
+        XCTAssertEqual(Category(event: "winter"), .season)
+        XCTAssertEqual(Category(event: "christmasSeason"), .holidaySeason)
+        XCTAssertEqual(Category(event: "startOfSpring"), .heliacalEvent)
+        XCTAssertEqual(Category(event: "peanutsBirthday"), .peanutsDay)
+        XCTAssertEqual(Category(event: "baseballSeason"), .sportsSeason)
+        XCTAssertEqual(Category(event: "anyDay"), .anyDay)
+        XCTAssertEqual(Category(event: "halloween"), .holiday)
+        XCTAssertEqual(RelevancyEngine.parameters(for: .idleScene, calendarTags: ["winter"]), .standard)
+        XCTAssertEqual(RelevancyEngine.parameters(for: .idleScene, calendarTags: ["winter", "christmas"]), .specialDay)
+        XCTAssertEqual(RelevancyEngine.parameters(for: .sceneFullscreenEffectVisitor, calendarTags: ["christmas"]),
+                       .fullscreenEffect)
+        XCTAssertEqual(FrecencyParameters.fullscreenEffect.groupRecencyInterval, 480)
+        XCTAssertEqual(FrecencyParameters.fullscreenEffect.maxRecencyInterval, 720)
+    }
+
+    func testGroupSeenSurvivesEncoding() throws {
+        var memory = SelectionMemory()
+        memory.recordGroupSeen(["sceneVisitor|routine:lunch"], at: now, keepingFor: 1800)
+        let restored = try JSONDecoder().decode(SelectionMemory.self, from: JSONEncoder().encode(memory))
+        XCTAssertEqual(restored.groupSeen, ["sceneVisitor|routine:lunch": now])
     }
 }

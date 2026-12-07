@@ -147,25 +147,98 @@ public struct PlaybackSessionState: Codable, Sendable {
         return ordered.last
     }
 
-    /// tvOS schedules three visitors across the 10...230 second portion of a
-    /// 240 second idle scene. Each equal slot has random wiggle room after
-    /// reserving the 45 second maximum visitor duration.
+    /// Apple's visitor scheduler (IdleCharacterUI, tvOS 27.3). The
+    /// scheduling bounds keep a 10 s edge at both ends, the start edge
+    /// jittered by `startVariance`. The bounds are cut into `count` blocks
+    /// laid end to end, each 10 s shorter than an even share (never under
+    /// 10 s), and a visitor starts centred in its block as if it ran for the
+    /// effective maximum duration: the block length, at most 45 s.
     public static func visitorSchedule(
-        targetDuration: TimeInterval = 240,
-        count: Int = 3,
-        maximumVisitorDuration: TimeInterval = 45,
-        seed: UInt64
-    ) -> [TimeInterval] {
-        guard count > 0, targetDuration > 20 else { return [] }
-        let lower = 10.0
-        let upper = targetDuration - 10.0
-        let slot = (upper - lower) / Double(count)
-        let wiggleRoom = max(0, slot - maximumVisitorDuration)
-        return (0..<count).map { index in
-            let mixed = mix(seed &+ UInt64(index))
-            let unit = Double(mixed % 1_000_000) / 1_000_000
-            return lower + Double(index) * slot + unit * wiggleRoom
+        idleSceneDuration: TimeInterval, count: Int, startVariance: TimeInterval = 0,
+        maximumVisitorDuration: TimeInterval = 45
+    ) -> VisitorSchedule {
+        let edge = AppleTiming.visitorEdgeBuffer
+        let start = min(edge + startVariance, idleSceneDuration)
+        let end = max(start, idleSceneDuration - edge)
+        let length = end - start
+        guard count > 0, length > 0 else {
+            return VisitorSchedule(times: [], effectiveMaximumDuration: maximumVisitorDuration)
         }
+        let block = max(length / Double(count) - 10, 10)
+        let fitting = min(Int(length / block), count)
+        let effectiveMaximum = (min(block, maximumVisitorDuration)).rounded(.down)
+        let times = (0..<fitting).compactMap { index -> TimeInterval? in
+            let blockStart = start + Double(index) * block
+            let time = blockStart + (block - effectiveMaximum) / 2
+            return time >= start && blockStart + block <= end + 1e-9 ? time : nil
+        }
+        return VisitorSchedule(times: times, effectiveMaximumDuration: effectiveMaximum)
+    }
+
+    /// Starts an IdleScene residency the way Apple sizes it: the session's
+    /// first IdleScene lasts 240 s with 2–3 visitors, every later one 360 s
+    /// with 3–4, each count drawn from a shuffle bag.
+    public mutating func beginIdleSceneResidency(seed: UInt64) -> IdleSceneResidency {
+        var timing = self.timing
+        let first = timing.idleScenesBegun == 0
+        let duration = first ? AppleTiming.firstIdleSceneDuration : AppleTiming.idleSceneDuration
+        let count = Int(first
+            ? timing.firstIdleSceneVisitorCount.next(seed: seed)
+            : timing.visitorCount.next(seed: seed))
+        let variance = timing.edgeBufferVariance.next(seed: seed ^ 0x45_44_47_45)
+        let schedule = Self.visitorSchedule(
+            idleSceneDuration: duration, count: count, startVariance: variance,
+            maximumVisitorDuration: timing.maximumVisitorDuration
+        )
+        timing.idleScenesBegun += 1
+        timing.effectiveMaximumVisitorDuration = schedule.effectiveMaximumDuration
+        self.timing = timing
+        return IdleSceneResidency(duration: duration, visitorTimes: schedule.times)
+    }
+
+    /// How long a base pose holds. Within the last 20 s of the IdleScene it
+    /// fills what is left (at least the pool's shortest value), as Apple's
+    /// final filler base pose does.
+    public mutating func basePoseDuration(remainingIdleSceneTime remaining: TimeInterval?, seed: UInt64) -> TimeInterval {
+        if let remaining, remaining <= AppleTiming.finalFillerBasePoseTimeThreshold {
+            return max(remaining, timing.basePose.minimum)
+        }
+        return timing.basePose.next(seed: seed)
+    }
+
+    public mutating func additionalPoseDuration(seed: UInt64) -> TimeInterval {
+        timing.additionalPose.next(seed: seed)
+    }
+
+    /// Only a phased moment (Intro/Loop/Outro) is stretched to a duration;
+    /// any other moment plays once.
+    public mutating func characterMomentDuration(seed: UInt64) -> TimeInterval {
+        timing.characterMoment.next(seed: seed)
+    }
+
+    /// A visitor runs for its pool's next value (weather visitors have their
+    /// own, longer pool), cut to the IdleScene's effective maximum.
+    public mutating func visitorDuration(isWeather: Bool, seed: UInt64) -> TimeInterval {
+        let value = isWeather ? timing.weatherVisitor.next(seed: seed) : timing.visitor.next(seed: seed)
+        return min(timing.effectiveMaximumVisitorDuration, value)
+    }
+
+    /// Absent from snapshots of earlier versions.
+    private var timingState: AppleTiming?
+    private var timing: AppleTiming {
+        get { timingState ?? AppleTiming() }
+        set { timingState = newValue }
+    }
+
+    static func shuffled(_ values: [Double], seed: UInt64) -> [Double] {
+        var result = values
+        guard result.count > 1 else { return result }
+        var state = seed
+        for index in stride(from: result.count - 1, to: 0, by: -1) {
+            state = mix(state &+ UInt64(index))
+            result.swapAt(index, Int(state % UInt64(index + 1)))
+        }
+        return result
     }
 
     public mutating func recordTransitionPair(_ id: String) {
@@ -178,42 +251,72 @@ public struct PlaybackSessionState: Codable, Sendable {
         5 + Int(Self.mix(seed) % 6)
     }
 
-    /// Base poses are the long-lived sitting, lying and resting states. tvOS
-    /// assigns them a separate basePoseDurations pool rather than treating
-    /// them like one-shot HEIC animations.
-    public func basePoseLoopCount(seed: UInt64) -> Int {
-        6 + Int(Self.mix(seed ^ 0x42_41_53_45_50_4f_53_45) % 5)
-    }
-
-    /// Additional poses contain a visible action around their loop and should
-    /// return to the authored target pose promptly.
-    public func additionalPoseLoopCount(seed: UInt64) -> Int {
-        2 + Int(Self.mix(seed ^ 0x41_44_44_50_4f_53_45) % 3)
-    }
-
-    /// The original 101_AP00x group contains quieter sustained poses. Keep
-    /// those longer without applying base-pose timing to every AP animation.
-    public func sustainedAdditionalPoseLoopCount(seed: UInt64) -> Int {
-        4 + Int(Self.mix(seed ^ 0x53_55_53_54_41_49_4e) % 4)
-    }
-
-    /// A single loopable clip (for example BP001) is the resting state, not
-    /// an Intro/Loop/Outro action. tvOS resolves it from a short duration
-    /// pool, so avoid applying the much larger phased-action loop count.
-    public func restingLoopCount(seed: UInt64) -> Int {
-        2 + Int(Self.mix(seed ^ 0x51_4e_4f_4f_50_59) % 2)
-    }
-
-    public func visitorLoopCount(seed: UInt64) -> Int {
-        2 + Int(Self.mix(seed ^ 0x56_49_53_49_54_4f_52) % 3)
-    }
-
     private static func mix(_ value: UInt64) -> UInt64 {
         var x = value &+ 0x9e3779b97f4a7c15
         x = (x ^ (x >> 30)) &* 0xbf58476d1ce4e5b9
         x = (x ^ (x >> 27)) &* 0x94d049bb133111eb
         return x ^ (x >> 31)
     }
+}
+
+/// Apple's DurationPool (IdleCharacterCore): shuffle bags drawn in turn.
+/// Each bag gives its values without replacement and is reshuffled once
+/// empty, and the bags alternate, so a short draw is followed by a long one.
+public struct DurationPool: Codable, Sendable, Equatable {
+    public static let fallbackDuration: TimeInterval = 35
+    public let pools: [[Double]]
+    private var bags: [[Double]]
+    private var poolIndex = 0
+
+    public init(_ pools: [[Double]]) {
+        self.pools = pools.filter { !$0.isEmpty }
+        bags = self.pools.map { _ in [] }
+    }
+
+    public var minimum: Double { pools.joined().min() ?? Self.fallbackDuration }
+    public var maximum: Double { pools.joined().max() ?? Self.fallbackDuration }
+
+    public mutating func next(seed: UInt64) -> Double {
+        guard !pools.isEmpty else { return Self.fallbackDuration }
+        let index = poolIndex % pools.count
+        poolIndex = (index + 1) % pools.count
+        if bags[index].isEmpty { bags[index] = PlaybackSessionState.shuffled(pools[index], seed: seed) }
+        return bags[index].removeLast()
+    }
+}
+
+/// The defaults of Apple's ICCoreUserDefaults (tvOS 27.3) that size an
+/// IdleScene and its animations, with the session's draws from them.
+public struct AppleTiming: Codable, Sendable, Equatable {
+    public static let idleSceneDuration: TimeInterval = 360
+    public static let firstIdleSceneDuration: TimeInterval = 240
+    public static let finalFillerBasePoseTimeThreshold: TimeInterval = 20
+    public static let visitorEdgeBuffer: TimeInterval = 10
+
+    public var basePose = DurationPool([[12, 18, 22, 22, 26], [26, 26, 30, 30, 32]])
+    public var additionalPose = DurationPool([[12, 13], [14, 15, 16, 17]])
+    public var characterMoment = DurationPool([[13, 14, 15, 16], [17, 18, 20, 21]])
+    public var visitor = DurationPool([[18, 18, 22], [28, 28, 32, 32]])
+    public var weatherVisitor = DurationPool([[35, 35, 40], [40, 45, 45, 45]])
+    public var visitorCount = DurationPool([[3, 3, 3, 4, 4]])
+    public var firstIdleSceneVisitorCount = DurationPool([[2, 2, 2, 3]])
+    public var edgeBufferVariance = DurationPool([[0, 0, 5, 5, 7, 7, 10]])
+    public var idleScenesBegun = 0
+    public var effectiveMaximumVisitorDuration: TimeInterval = 45
+
+    public init() {}
+
+    public var maximumVisitorDuration: TimeInterval { max(visitor.maximum, weatherVisitor.maximum) }
+}
+
+public struct VisitorSchedule: Sendable, Equatable {
+    public let times: [TimeInterval]
+    public let effectiveMaximumDuration: TimeInterval
+}
+
+public struct IdleSceneResidency: Sendable, Equatable {
+    public let duration: TimeInterval
+    public let visitorTimes: [TimeInterval]
 }
 
 public struct PlaybackGraph: Sendable {
@@ -426,6 +529,16 @@ public enum PhasedPieceRole: Sendable, Equatable {
 }
 
 public enum PhasedTimeline {
+    /// How many passes of a Loop make an Intro, the Loop and an Outro last
+    /// about `duration`, as Apple stretches a phased animation to the length
+    /// its duration pool gave. At least one pass.
+    public static func loopCount(
+        toFill duration: TimeInterval, intro: TimeInterval, loop: TimeInterval, outro: TimeInterval
+    ) -> Int {
+        guard loop > 0, duration.isFinite else { return 1 }
+        return max(1, Int(((duration - intro - outro) / loop).rounded()))
+    }
+
     /// Where a playing timeline may stop ahead of its authored length: in
     /// front of the first droppable piece that starts at or after `time`.
     /// `outroAssetID` names the action whose Outro must still follow. Nil

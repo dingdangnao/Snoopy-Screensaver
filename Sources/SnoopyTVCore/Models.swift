@@ -415,6 +415,15 @@ public struct SelectionMemory: Codable, Sendable {
     public var lastSelectedIDByPool: [String: String]
     public var recentIDsByPool: [String: [String]]
     public var playCountsByPool: [String: [String: Int]]
+    /// When each item of a pool played, within the frecency window: the
+    /// timestamps tvOS's FrecencyBooster keeps per item.
+    public var playTimesByPool: [String: [String: [Date]]]
+    /// The weather conditions last seen on each day ("yyyy-MM-dd"), so a
+    /// condition can be compared with yesterday's as tvOS's WeatherBooster does.
+    public var weatherByDay: [String: [String]]
+    /// When an item of each group ("category|kind:value", or
+    /// "global|kind:value") was last picked, for tvOS's group recency.
+    public var groupSeen: [String: Date]
 
     public init(
         lastSelectedID: String? = nil,
@@ -422,7 +431,10 @@ public struct SelectionMemory: Codable, Sendable {
         playCounts: [String: Int] = [:],
         lastSelectedIDByPool: [String: String] = [:],
         recentIDsByPool: [String: [String]] = [:],
-        playCountsByPool: [String: [String: Int]] = [:]
+        playCountsByPool: [String: [String: Int]] = [:],
+        playTimesByPool: [String: [String: [Date]]] = [:],
+        weatherByDay: [String: [String]] = [:],
+        groupSeen: [String: Date] = [:]
     ) {
         self.lastSelectedID = lastSelectedID
         self.recentIDs = recentIDs
@@ -430,6 +442,46 @@ public struct SelectionMemory: Codable, Sendable {
         self.lastSelectedIDByPool = lastSelectedIDByPool
         self.recentIDsByPool = recentIDsByPool
         self.playCountsByPool = playCountsByPool
+        self.playTimesByPool = playTimesByPool
+        self.weatherByDay = weatherByDay
+        self.groupSeen = groupSeen
+    }
+
+    public func playTimes(for id: String, in pool: String) -> [Date] {
+        playTimesByPool[pool]?[id] ?? []
+    }
+
+    /// Keeps only the plays inside the frecency window, and at most as many
+    /// as the frequency deboost counts.
+    public mutating func recordPlayTime(_ id: String, in pool: String, at date: Date) {
+        var items = playTimesByPool[pool, default: [:]]
+        items[id, default: []].append(date)
+        let window = max(Frecency.maxRecencyInterval, Frecency.maxFrequencyInterval)
+        for (key, times) in items {
+            let kept = times.filter { date.timeIntervalSince($0) < window && $0 <= date.addingTimeInterval(60) }
+            items[key] = kept.isEmpty ? nil : Array(kept.suffix(Frecency.maxFrequencyCount))
+        }
+        playTimesByPool[pool] = items
+    }
+
+    /// Marks `keys` as seen at `date` and forgets groups not seen within
+    /// `interval`.
+    public mutating func recordGroupSeen(_ keys: [String], at date: Date, keepingFor interval: TimeInterval) {
+        for key in keys { groupSeen[key] = date }
+        groupSeen = groupSeen.filter { date.timeIntervalSince($0.value) < interval && $0.value <= date.addingTimeInterval(60) }
+    }
+
+    public func weather(onDay day: String) -> Set<String>? {
+        weatherByDay[day].map(Set.init)
+    }
+
+    /// Remembers the latest conditions of `day` and drops days older than
+    /// the previous one.
+    public mutating func recordWeather(_ conditions: Set<String>, onDay day: String) {
+        guard !conditions.isEmpty else { return }
+        weatherByDay[day] = conditions.sorted()
+        let kept = weatherByDay.keys.sorted().suffix(2)
+        weatherByDay = weatherByDay.filter { kept.contains($0.key) }
     }
 
     public func recentIDs(in pool: String, limit: Int = 5) -> [String] {
@@ -462,6 +514,7 @@ public struct SelectionMemory: Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case lastSelectedID, recentIDs, playCounts
         case lastSelectedIDByPool, recentIDsByPool, playCountsByPool
+        case playTimesByPool, weatherByDay, groupSeen
     }
 
     public init(from decoder: Decoder) throws {
@@ -478,6 +531,11 @@ public struct SelectionMemory: Codable, Sendable {
         playCountsByPool = try container.decodeIfPresent(
             [String: [String: Int]].self, forKey: .playCountsByPool
         ) ?? [:]
+        playTimesByPool = try container.decodeIfPresent(
+            [String: [String: [Date]]].self, forKey: .playTimesByPool
+        ) ?? [:]
+        weatherByDay = try container.decodeIfPresent([String: [String]].self, forKey: .weatherByDay) ?? [:]
+        groupSeen = try container.decodeIfPresent([String: Date].self, forKey: .groupSeen) ?? [:]
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -488,5 +546,8 @@ public struct SelectionMemory: Codable, Sendable {
         try container.encode(lastSelectedIDByPool, forKey: .lastSelectedIDByPool)
         try container.encode(recentIDsByPool, forKey: .recentIDsByPool)
         try container.encode(playCountsByPool, forKey: .playCountsByPool)
+        try container.encode(playTimesByPool, forKey: .playTimesByPool)
+        try container.encode(weatherByDay, forKey: .weatherByDay)
+        try container.encode(groupSeen, forKey: .groupSeen)
     }
 }

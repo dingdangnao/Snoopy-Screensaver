@@ -109,7 +109,7 @@ Third-party media assets do not belong to the author of this project. Users are 
 
 Copyright © 2026 DINGDANGNAO. All rights reserved.
 
-## Buy Me a Coffee
+## Buy Me a Bone 🦴
 
 <p align="center">
   <a href="https://www.buymeacoffee.com/diao"><img src="docs/buy-me-a-bone.svg" alt="Buy me a Bone 🦴" /></a>

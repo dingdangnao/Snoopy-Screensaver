@@ -109,7 +109,7 @@ Snoopy、Peanuts、Apple TV 及相关名称、角色、商标和媒体资源归�
 
 Copyright © 2026 DINGDANGNAO. All rights reserved.
 
-## 请我喝杯咖啡
+## 请我吃骨头 🦴
 
 <p align="center">
   <a href="https://www.buymeacoffee.com/diao"><img src="docs/buy-me-a-bone.svg" alt="Buy me a Bone 🦴" /></a>

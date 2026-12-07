@@ -44,14 +44,14 @@
 需要下载其中的两个文件：
 
 * **安装包**：最新的 `.pkg` 安装包。
-* **素材包**：`Snoopy-AssetPack-2.0-Beta.zip`，约 **9 GB**。本仓库不托管任何媒体素材。
+* **素材包**：`Snoopy-AssetPack-2.1.zip`，约 **9 GB**。本仓库不托管任何媒体素材。
 
 <br>
 
 下载完成后：
 
 1. 双击 `.pkg` 安装，完成后会自动打开 Snoopy 设置。
-2. 解压素材包，将 `AssetPack` 文件夹放入 `~/Library/Application Support/Snoopy/`。找到素材前，设置窗口会显示“打开目录”按钮。
+2. 解压素材包，将 `AssetPack` 文件夹放入 `~/Library/Application Support/Snoopy/`。找到素材前，设置窗口会显示“打开目录”按钮，点击直接打开这个文件夹。
 3. 打开「系统设置 → 墙纸 → 屏幕保护程序」，在“其他”中选择 Snoopy。在 macOS 26 上也可以改用“系统壁纸”播放方式，见[功能](#功能)。
 
 <br>

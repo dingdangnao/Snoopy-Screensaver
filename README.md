@@ -44,14 +44,14 @@ The installer and the asset pack are both in the shared cloud folders:
 You need two files from it:
 
 * **Installer**: the latest `.pkg` installer.
-* **Asset pack**: `Snoopy-AssetPack-2.0-Beta.zip`, about **9 GB**. This repository hosts no media.
+* **Asset pack**: `Snoopy-AssetPack-2.1.zip`, about **9 GB**. This repository hosts no media.
 
 <br>
 
 Once downloaded:
 
 1. Double-click the `.pkg` to install. Snoopy settings open when it finishes.
-2. Unzip the asset pack and put the `AssetPack` folder in `~/Library/Application Support/Snoopy/`. Until the pack is found, the settings window offers an **Open Folder** button.
+2. Unzip the asset pack and put the `AssetPack` folder in `~/Library/Application Support/Snoopy/`. Until the pack is found, the settings window offers an **Open Folder** button that opens this folder.
 3. Open System Settings → Wallpaper → Screen Saver and choose Snoopy under Other. On macOS 26 you can use the System Wallpaper option instead; see [Features](#features).
 
 <br>

@@ -142,14 +142,14 @@
 /* ---- Settings window: missing asset pack ---- */
 
 /* Shown above the folder path */
-"请将素材包放入到目录中" = "请将素材包放入到目录中";
+"请将解压出的 AssetPack 文件夹放入此目录" = "请将解压出的 AssetPack 文件夹放入此目录";
 /* Button */
 "打开目录" = "打开目录";
 
 /* ---- Screen saver: missing asset pack ---- */
 
 /* %@ is a folder path. The first line is emphasized; keep the path after the line break */
-"请将 Snoopy 素材包放置到\n%@ 中。" = "请将 Snoopy 素材包放置到\n%@ 中。";
+"请将解压出的 AssetPack 文件夹放到\n%@ 中。" = "请将解压出的 AssetPack 文件夹放到\n%@ 中。";
 
 /* ---- Menu bar menu ---- */
 

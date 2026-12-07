@@ -572,10 +572,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         let icon = NSImageView(image: NSImage(systemSymbolName: "folder", accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = .secondaryLabelColor
         icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 36, weight: .light)
-        let message = NSTextField(labelWithString: L("请将素材包放入到目录中"))
+        let message = NSTextField(labelWithString: L("请将解压出的 AssetPack 文件夹放入此目录"))
         message.font = .systemFont(ofSize: 17, weight: .semibold)
         message.alignment = .center
-        let path = NSTextField(wrappingLabelWithString: AssetPackSupport.runtimeRoot.path)
+        let path = NSTextField(wrappingLabelWithString: AssetPackSupport.placementDirectory.path)
         path.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         path.textColor = .secondaryLabelColor
         path.alignment = .center

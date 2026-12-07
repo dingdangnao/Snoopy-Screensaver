@@ -143,8 +143,11 @@ enum SettingsLayoutSmoke {
 
         if expected == "missing" {
             let labels = descendants(of: assets).compactMap { $0 as? NSTextField }
-            try require(labels.contains { $0.stringValue == L("请将素材包放入到目录中") }, "missing-assets instruction is absent")
-            try require(labels.contains { $0.stringValue == pack }, "missing-assets path does not point at the active destination")
+            try require(labels.contains { $0.stringValue == L("请将解压出的 AssetPack 文件夹放入此目录") }, "missing-assets instruction is absent")
+            // The pack unzips to AssetPack, which goes into the folder above it.
+            let placement = URL(fileURLWithPath: pack, isDirectory: true).deletingLastPathComponent().path
+            try require(labels.contains { $0.stringValue == placement }, "missing-assets path does not point at the folder AssetPack goes into")
+            try require(!labels.contains { $0.stringValue == pack }, "missing-assets path points inside AssetPack")
             layouts.append(try validateLayout(content, name: "missing-\(appearance)", outputDirectory: outputDirectory))
             checks.append("missing_assets_show_instruction_and_actual_directory")
             if environment["SNOOPY_SMOKE_PACK_TRANSITIONS"] == "1" {

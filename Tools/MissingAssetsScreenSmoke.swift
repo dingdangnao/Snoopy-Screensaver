@@ -60,7 +60,11 @@ enum MissingAssetsScreenSmoke {
                   state["displaySyncRole"] as? String == "independent",
                   state["displayLinkActive"] as? Bool == false,
                   saver.subviews.count == 1,
-                  let message = labels(in: saver).first(where: { $0.stringValue.contains(target.path) }),
+                  // It names the folder AssetPack goes into, never AssetPack itself.
+                  let message = labels(in: saver).first(where: {
+                      $0.stringValue.contains(target.deletingLastPathComponent().path)
+                          && !$0.stringValue.contains(target.path)
+                  }),
                   let parent = message.superview,
                   parent.bounds.contains(message.frame),
                   (message.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: message.bounds.width,

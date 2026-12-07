@@ -89,6 +89,13 @@ public enum AssetPackSupport {
             .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? defaultRoot
     }
 
+    /// Where the downloaded pack goes: it unzips to a folder named AssetPack,
+    /// which belongs in the folder above `runtimeRoot`. Pointing people at
+    /// `runtimeRoot` itself put AssetPack inside AssetPack.
+    public static var placementDirectory: URL {
+        runtimeRoot.deletingLastPathComponent()
+    }
+
     static let legacyAssetMigrationThreshold: UInt64 = 7_000_000_000
     static var legacyScreenSaverDirectories: [URL] {
         [userHomeURL.appendingPathComponent("Library/Screen Savers", isDirectory: true),

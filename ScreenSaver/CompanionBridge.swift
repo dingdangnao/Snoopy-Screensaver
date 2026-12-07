@@ -260,8 +260,10 @@ enum SnoopyCompanionBridge {
         }
     }
 
+    /// Opens the folder the unzipped AssetPack goes into. Creating and
+    /// opening AssetPack itself had people drop AssetPack inside it.
     static func openAssetDirectory() {
-        let directory = AssetPackSupport.runtimeRoot
+        let directory = AssetPackSupport.placementDirectory
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             NSWorkspace.shared.open(directory)

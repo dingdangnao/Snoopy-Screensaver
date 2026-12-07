@@ -126,7 +126,7 @@ private final class SnoopyMissingAssetsView: NSView {
         let inset = min(40, min(bounds.width, bounds.height) * 0.1)
         let available = bounds.insetBy(dx: inset, dy: inset)
         let width = max(1, min(1000, available.width))
-        let text = String(format: L("请将 Snoopy 素材包放置到\n%@ 中。"), destination)
+        let text = String(format: L("请将解压出的 AssetPack 文件夹放到\n%@ 中。"), destination)
         let title = String(text.prefix { $0 != "\n" })
         var fontSize = min(24, max(10, min(bounds.width, bounds.height) / 24))
         var measured = NSSize.zero
@@ -905,7 +905,7 @@ final class SnoopySaverView: ScreenSaverView {
         startupFadeHasBegun = false
         layer?.backgroundColor = NSColor.black.cgColor
         guard missingAssetsView == nil else { return }
-        let message = SnoopyMissingAssetsView(frame: bounds, destination: AssetPackSupport.runtimeRoot)
+        let message = SnoopyMissingAssetsView(frame: bounds, destination: AssetPackSupport.placementDirectory)
         message.autoresizingMask = [.width, .height]
         addSubview(message, positioned: .above, relativeTo: nil)
         missingAssetsView = message
@@ -2986,8 +2986,13 @@ final class SnoopySaverView: ScreenSaverView {
             let hostTime = CMClockGetTime(CMClockGetHostTimeClock())
                 + CMTime(seconds: max(0.06, movingLead ?? 0), preferredTimescale: 600)
             if movingLead == nil, let activePlayer = self.player {
+                // The movie starts with the wipe that uncovers it. Starting it
+                // with a longer Reveal pose played its opening seconds unseen
+                // (and heard) beneath the matte.
                 activePlayer.automaticallyWaitsToMinimizeStalling = false
-                activePlayer.setRate(1, time: activePlayer.currentTime(), atHostTime: hostTime)
+                activePlayer.setRate(1, time: activePlayer.currentTime(), atHostTime: hostTime + CMTime(
+                    seconds: stage == .reveal ? revealMaskLead : 0, preferredTimescale: 600
+                ))
             }
             self.transitionPlayers.forEach { transitionPlayer in
                 // Host-time synchronized playback is rejected by AVFoundation

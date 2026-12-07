@@ -164,6 +164,16 @@ private enum Main {
         let oldIndex = (try? Data(contentsOf: oldIndexURL)).flatMap { try? JSONDecoder().decode(DerivedMediaIndex.self, from: $0) }
         var records: [DerivedMediaProxy] = []
         let assets = store.index.assets.filter { arguments.onlyAssetID == nil || $0.id == arguments.onlyAssetID }
+        // AssetStore keeps only the bundles this pack holds. Name the others:
+        // a DerivedMedia folder built from a partial pack has none of their
+        // proxies and must not replace a complete one.
+        let indexed = try JSONDecoder().decode(AssetIndex.self, from: Data(contentsOf: arguments.indexURL))
+        let missingBundles = Set(indexed.assets.compactMap(\.bundle)).subtracting(store.index.assets.compactMap(\.bundle))
+        if !missingBundles.isEmpty {
+            FileHandle.standardError.write(Data(
+                "warning: bundles not in this pack, no proxies built: \(missingBundles.sorted().joined(separator: ", "))\n".utf8
+            ))
+        }
         for asset in assets {
             guard let directory = try? store.url(for: asset) else { continue }
             for sprite in asset.sprites where sprite.spriteType == "frameSequence" {

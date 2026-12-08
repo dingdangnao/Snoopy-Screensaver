@@ -37,10 +37,14 @@ struct WallpaperConnection: AppExtensionConfiguration {
     func accept(connection: NSXPCConnection) -> Bool {
         let exported = NSXPCInterface(with: WallpaperExtensionXPCProtocol.self)
         WallpaperRuntime.allowPayloadClasses(on: exported)
+        let proxy = WallpaperConnectionHandler(owner: WallpaperHandler.shared)
         connection.exportedInterface = exported
         connection.remoteObjectInterface = NSXPCInterface(with: WallpaperExtensionProxyXPCProtocol.self)
-        connection.exportedObject = WallpaperHandler.shared
-        connection.invalidationHandler = { wallpaperLog.notice("connection invalidated") }
+        connection.exportedObject = proxy
+        connection.invalidationHandler = {
+            wallpaperLog.notice("connection invalidated; releasing owned wallpapers")
+            proxy.invalidateAllOwned()
+        }
         connection.resume()
         wallpaperLog.notice("accepted connection from pid \(connection.processIdentifier, privacy: .public)")
         return true
@@ -102,11 +106,17 @@ enum WallpaperRuntime {
         }
     }
 
+    private static var snapshotSurfaceAssociationKey: UInt8 = 0
+
     private static func instance(of className: String, ivar: String) -> (AnyObject, UnsafeMutableRawPointer)? {
         guard let cls = objc_getClass(className) as? AnyClass,
-              let created = class_createInstance(cls, 0) else { return nil }
+              let variable = class_getInstanceVariable(cls, ivar),
+              let created = class_createInstance(cls, 0) else {
+            wallpaperLog.error("private SPI missing: \(className, privacy: .public).\(ivar, privacy: .public)")
+            return nil
+        }
         let object = created as AnyObject
-        let offset = class_getInstanceVariable(cls, ivar).map(ivar_getOffset) ?? 8
+        let offset = ivar_getOffset(variable)
         return (object, Unmanaged.passUnretained(object).toOpaque().advanced(by: offset))
     }
 
@@ -117,9 +127,14 @@ enum WallpaperRuntime {
         return object
     }
 
+    /// Associate the IOSurface via ObjC runtime storage instead of writing a
+    /// raw retained pointer into private ivar memory, so ARC releases every
+    /// surface cleanly and Apple-created instances remain untouched.
     static func snapshotReply(surface: IOSurface) -> AnyObject? {
-        guard let (object, field) = instance(of: "WallpaperSnapshotXPC", ivar: "rawValue") else { return nil }
-        field.storeBytes(of: UnsafeRawPointer(Unmanaged.passRetained(surface).toOpaque()), as: UnsafeRawPointer.self)
+        guard let cls = objc_getClass("WallpaperSnapshotXPC") as? AnyClass,
+              let created = class_createInstance(cls, 0) else { return nil }
+        let object = created as AnyObject
+        objc_setAssociatedObject(object, &snapshotSurfaceAssociationKey, surface, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return object
     }
 
@@ -136,12 +151,10 @@ enum WallpaperRuntime {
         typealias EncodeXPCObject = @convention(c) (AnyObject, Selector, xpc_object_t, NSString) -> Void
         let encodeSelector = NSSelectorFromString("encodeWithCoder:")
         let original = unsafeBitCast(method_getImplementation(method), to: Encode.self)
-        let offset = class_getInstanceVariable(cls, "rawValue").map(ivar_getOffset) ?? 8
         let replacement: @convention(block) (AnyObject, NSCoder) -> Void = { object, coder in
-            let raw = Unmanaged.passUnretained(object).toOpaque().advanced(by: offset).load(as: UnsafeRawPointer?.self)
             let xpcSelector = NSSelectorFromString("encodeXPCObject:forKey:")
-            if let raw, let coderClass = object_getClass(coder), class_respondsToSelector(coderClass, xpcSelector) {
-                let surface = Unmanaged<IOSurface>.fromOpaque(raw).takeUnretainedValue()
+            if let surface = objc_getAssociatedObject(object, &snapshotSurfaceAssociationKey) as? IOSurface,
+               let coderClass = object_getClass(coder), class_respondsToSelector(coderClass, xpcSelector) {
                 let encodeXPC = unsafeBitCast(class_getMethodImplementation(coderClass, xpcSelector), to: EncodeXPCObject.self)
                 encodeXPC(coder, xpcSelector, IOSurfaceCreateXPCObject(unsafeBitCast(surface, to: IOSurfaceRef.self)), "surface")
                 return
@@ -173,7 +186,8 @@ enum WallpaperRuntime {
         guard let start = text.range(of: label + ": ") else { return nil }
         let rest = text[start.upperBound...]
         let end = rest.firstIndex { $0 == "," || $0 == ")" } ?? rest.endIndex
-        return String(rest[..<end]).trimmingCharacters(in: CharacterSet(charactersIn: " \"."))
+        let cleaned = String(rest[..<end]).trimmingCharacters(in: CharacterSet(charactersIn: " \"."))
+        return cleaned.split(separator: ".").last.map(String.init) ?? cleaned
     }
 
     static func request(_ value: Any?) -> WallpaperRequest {
@@ -197,7 +211,7 @@ enum WallpaperRuntime {
 struct WallpaperRequest {
     /// Missing from updates that only change the presentation mode.
     var size: CGSize?
-    var scale: CGFloat = 2
+    var scale: CGFloat?
     var displayID: UInt32?
     var isPreview: Bool?
     var presentationMode: String?
@@ -206,21 +220,119 @@ struct WallpaperRequest {
 
 // MARK: - Handler
 
+/// Per-connection proxy so disconnecting XPC clients (System Settings preview
+/// closing or WallpaperAgent restarting) automatically release their wallpapers.
+final class WallpaperConnectionHandler: NSObject, WallpaperExtensionXPCProtocol {
+    private let owner: WallpaperHandler
+    private let connectionID = UUID()
+
+    init(owner: WallpaperHandler) {
+        self.owner = owner
+    }
+
+    func invalidateAllOwned() {
+        owner.invalidateAll(for: connectionID)
+    }
+
+    func acquire(withId wallpaperID: Any?, request: Any?, reply: @escaping (Any?, Error?) -> Void) {
+        owner.acquire(withId: wallpaperID, request: request, connectionID: connectionID, reply: reply)
+    }
+    func update(withId wallpaperID: Any?, request: Any?, reply: @escaping (Error?) -> Void) {
+        owner.update(withId: wallpaperID, request: request, reply: reply)
+    }
+    func invalidate(withId wallpaperID: Any?, reply: @escaping (Error?) -> Void) {
+        owner.invalidate(withId: wallpaperID, reply: reply)
+    }
+    func snapshot(withId wallpaperID: Any?, reply: @escaping (Any?, Error?) -> Void) {
+        owner.snapshot(withId: wallpaperID, reply: reply)
+    }
+    func provideSettingsViewModels(withContentTypes types: Any?, reply: @escaping (Any?, Error?) -> Void) {
+        owner.provideSettingsViewModels(withContentTypes: types, reply: reply)
+    }
+    func addChoiceRequest(withChoiceRequest request: Any?, onBehalfOfProcess process: Any?, reply: @escaping (Any?, Error?) -> Void) {
+        owner.addChoiceRequest(withChoiceRequest: request, onBehalfOfProcess: process, reply: reply)
+    }
+    func removeChoiceRequest(withChoiceRequest request: Any?, reply: @escaping (Error?) -> Void) {
+        owner.removeChoiceRequest(withChoiceRequest: request, reply: reply)
+    }
+    func selectedChoicesDidChange(for wallpaperID: Any?, reply: @escaping (Error?) -> Void) {
+        owner.selectedChoicesDidChange(for: wallpaperID, reply: reply)
+    }
+    func invokeContextMenuAction(withMenuItemID menuItemID: Any?, groupItemID: Any?, reply: @escaping (Error?) -> Void) {
+        owner.invokeContextMenuAction(withMenuItemID: menuItemID, groupItemID: groupItemID, reply: reply)
+    }
+    func isChoiceDownloaded(with choiceID: Any?, reply: @escaping (Bool, Error?) -> Void) {
+        owner.isChoiceDownloaded(with: choiceID, reply: reply)
+    }
+    func download(withChoiceID choiceID: Any?, reply: @escaping (Error?) -> Void) -> Progress? {
+        owner.download(withChoiceID: choiceID, reply: reply)
+    }
+    func pauseDownload(for choiceID: Any?, reply: @escaping (Error?) -> Void) {
+        owner.pauseDownload(for: choiceID, reply: reply)
+    }
+    func cancelDownload(for choiceID: Any?, reply: @escaping (Error?) -> Void) {
+        owner.cancelDownload(for: choiceID, reply: reply)
+    }
+    func resumeDownload(for choiceID: Any?, reply: @escaping (Error?) -> Void) {
+        owner.resumeDownload(for: choiceID, reply: reply)
+    }
+    func removeDownload(for choiceID: Any?, reply: @escaping (Error?) -> Void) {
+        owner.removeDownload(for: choiceID, reply: reply)
+    }
+    func migrateSelectedChoice(for wallpaperID: Any?, reply: @escaping (Any?, Error?) -> Void) {
+        owner.migrateSelectedChoice(for: wallpaperID, reply: reply)
+    }
+    func migrate(from: Any?, to: Any?, reply: @escaping (Error?) -> Void) {
+        owner.migrate(from: from, to: to, reply: reply)
+    }
+    func skipShuffledContent(withId wallpaperID: Any?, reply: @escaping (Error?) -> Void) {
+        owner.skipShuffledContent(withId: wallpaperID, reply: reply)
+    }
+    func canSkipShuffledContent(withId wallpaperID: Any?, reply: @escaping (Bool, Error?) -> Void) {
+        owner.canSkipShuffledContent(withId: wallpaperID, reply: reply)
+    }
+    func handleDebugRequest(for request: Any?, reply: @escaping (Any?, Error?) -> Void) {
+        owner.handleDebugRequest(for: request, reply: reply)
+    }
+    func handleNotification(withNamed name: Any?, reply: @escaping (Error?) -> Void) {
+        owner.handleNotification(withNamed: name, reply: reply)
+    }
+}
+
 final class WallpaperHandler: NSObject, WallpaperExtensionXPCProtocol {
     static let shared = WallpaperHandler()
     private let queue = DispatchQueue(label: "com.dingdangnao.snoopy.wallpaper.handler", qos: .userInitiated)
     private var wallpapers: [String: WallpaperPlayback] = [:]
+    private var owners: [String: UUID] = [:]
 
     private static func failure(_ code: Int, _ message: String) -> NSError {
         NSError(domain: "SnoopyWallpaperExtension", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
+    func invalidateAll(for connectionID: UUID) {
+        queue.async {
+            let owned = self.owners.filter { $0.value == connectionID }.map(\.key)
+            for id in owned {
+                self.owners.removeValue(forKey: id)
+                self.wallpapers.removeValue(forKey: id)?.invalidate()
+            }
+        }
+    }
+
     func acquire(withId wallpaperID: Any?, request: Any?, reply: @escaping (Any?, Error?) -> Void) {
+        acquire(withId: wallpaperID, request: request, connectionID: nil, reply: reply)
+    }
+
+    func acquire(withId wallpaperID: Any?, request: Any?, connectionID: UUID?, reply: @escaping (Any?, Error?) -> Void) {
         queue.sync {
-            let id = WallpaperRuntime.wallpaperID(wallpaperID) ?? UUID().uuidString
+            guard let id = WallpaperRuntime.wallpaperID(wallpaperID) else {
+                reply(nil, Self.failure(1, "invalid wallpaper ID"))
+                return
+            }
             let info = WallpaperRuntime.request(request)
-            wallpaperLog.notice("acquire \(id, privacy: .public) size \(info.size.map { "\($0.width)x\($0.height)" } ?? "-", privacy: .public)@\(info.scale, privacy: .public) display \(info.displayID.map(String.init) ?? "-", privacy: .public) mode \(info.presentationMode ?? "-", privacy: .public) activity \(info.activityState ?? "-", privacy: .public) preview \(info.isPreview.map { $0 ? "yes" : "no" } ?? "-", privacy: .public)")
+            wallpaperLog.notice("acquire \(id, privacy: .public) size \(info.size.map { "\($0.width)x\($0.height)" } ?? "-", privacy: .public)@\(info.scale ?? 2, privacy: .public) display \(info.displayID.map(String.init) ?? "-", privacy: .public) mode \(info.presentationMode ?? "-", privacy: .public) activity \(info.activityState ?? "-", privacy: .public) preview \(info.isPreview.map { $0 ? "yes" : "no" } ?? "-", privacy: .public)")
             wallpapers.removeValue(forKey: id)?.invalidate()
+            owners.removeValue(forKey: id)
             guard let playback = WallpaperPlayback.make(request: info) else {
                 reply(nil, Self.failure(2, "remote context unavailable"))
                 return
@@ -231,6 +343,7 @@ final class WallpaperHandler: NSObject, WallpaperExtensionXPCProtocol {
                 return
             }
             wallpapers[id] = playback
+            if let connectionID { owners[id] = connectionID }
             reply(response, nil)
         }
     }
@@ -249,7 +362,10 @@ final class WallpaperHandler: NSObject, WallpaperExtensionXPCProtocol {
         queue.sync {
             let id = WallpaperRuntime.wallpaperID(wallpaperID)
             wallpaperLog.notice("invalidate \(id ?? "-", privacy: .public)")
-            if let id { wallpapers.removeValue(forKey: id)?.invalidate() }
+            if let id {
+                owners.removeValue(forKey: id)
+                wallpapers.removeValue(forKey: id)?.invalidate()
+            }
             reply(nil)
         }
     }
@@ -320,7 +436,7 @@ final class WallpaperPlayback {
     /// new layer above it later (the frame view's), so it is checked on
     /// every layout pass.
     private var root: CALayer
-    private let scale: CGFloat
+    private var scale: CGFloat
     private let saver: SnoopySaverView
     /// Never ordered in. AppKit builds the layers of subviews only for views
     /// in a window; the saver's composited scenes are subviews.
@@ -332,13 +448,15 @@ final class WallpaperPlayback {
     private var saverCover: DispatchWorkItem?
     /// WallpaperAgent no longer shows this wallpaper (display asleep).
     private var suspended = false
+    private var invalidated = false
     /// With Unified Displays, one of the displays that show the same scene.
     var sharesScenes: Bool { saver.usesUnifiedDisplays }
 
-    /// The remote context is created and given its layer on the calling
-    /// (XPC handler) thread; the views are built on the main thread.
+    /// The remote context is created on the XPC thread; the AppKit views and
+    /// layer attachment run on the main thread so NSWindow/CALayer are never
+    /// mutated or deallocated off-main.
     static func make(request: WallpaperRequest) -> WallpaperPlayback? {
-        var options: [String: Any] = ["contentsScale": request.scale]
+        var options: [String: Any] = ["contentsScale": request.scale ?? 2]
         if let display = request.displayID { options["displayId"] = display }
         var created: NSObject?
         let exception = SnoopyCatchException {
@@ -352,17 +470,22 @@ final class WallpaperPlayback {
             wallpaperLog.error("CAContext failed: \(exception?.reason ?? "no context", privacy: .public)")
             return nil
         }
-        let build = { WallpaperPlayback(context: created, contextID: id, request: request) }
-        guard let playback = Thread.isMainThread ? build() : DispatchQueue.main.sync(execute: build) else { return nil }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let failure = SnoopyCatchException { created.setValue(playback.root, forKey: "layer") }
-        CATransaction.commit()
-        CATransaction.flush()
-        if let failure {
-            wallpaperLog.error("setLayer failed: \(failure.reason ?? "", privacy: .public)")
-            return nil
+        let build = { () -> WallpaperPlayback? in
+            guard let playback = WallpaperPlayback(context: created, contextID: id, request: request) else { return nil }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let failure = SnoopyCatchException { created.setValue(playback.root, forKey: "layer") }
+            CATransaction.commit()
+            CATransaction.flush()
+            if let failure {
+                wallpaperLog.error("setLayer failed: \(failure.reason ?? "", privacy: .public)")
+                playback.window.contentView = nil
+                playback.window.close()
+                return nil
+            }
+            return playback
         }
+        guard let playback = Thread.isMainThread ? build() : DispatchQueue.main.sync(execute: build) else { return nil }
         DispatchQueue.main.async { playback.start() }
         return playback
     }
@@ -374,6 +497,7 @@ final class WallpaperPlayback {
         context = created
         contextID = id
         self.saver = saver
+        self.suspended = request.activityState == "suspended"
         saver.wantsLayer = true
         saver.hostDisplayID = request.displayID
         saver.hostPresentationMode = request.presentationMode ?? "default"
@@ -393,7 +517,7 @@ final class WallpaperPlayback {
             return nil
         }
         root = top
-        scale = request.scale
+        scale = request.scale ?? 2
         prepare(root)
     }
 
@@ -430,6 +554,7 @@ final class WallpaperPlayback {
     }
 
     private func start() {
+        guard !invalidated else { return }
         powerObserver = NotificationCenter.default.addObserver(
             forName: WallpaperPowerState.didChange, object: nil, queue: .main
         ) { [weak self] _ in self?.applyPowerSaving() }
@@ -438,30 +563,52 @@ final class WallpaperPlayback {
             forName: WallpaperSaverState.didChange, object: nil, queue: .main
         ) { [weak self] _ in self?.applySaverCover() }
         applySaverCover()
-        if !saver.isPreview { Self.launchCompanionIfNeeded() }
+        if !saver.isPreview {
+            Self.launchCompanionIfNeeded()
+            // The menu bar's "next scene" in Snoopy.app applies to desktop
+            // wallpapers, not System Settings previews.
+            nextSceneObserver = DistributedNotificationCenter.default().addObserver(
+                forName: SnoopyCompanionBridge.nextSceneNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                wallpaperLog.notice("next scene requested")
+                self?.advanceToNextScene()
+            }
+        }
         saver.startAnimation()
-        // The menu bar's "next scene" in Snoopy.app.
-        nextSceneObserver = DistributedNotificationCenter.default().addObserver(
-            forName: SnoopyCompanionBridge.nextSceneNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            wallpaperLog.notice("next scene requested")
-            self?.advanceToNextScene()
-        }
-        // Without a window nothing schedules layout; the saver sizes its
-        // surfaces in layout().
-        layoutTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            self.saver.layoutSubtreeIfNeeded()
-            self.followTopLayer()
-            self.root.layoutIfNeeded()
-        }
         saver.layoutSubtreeIfNeeded()
         followTopLayer()
+        updateLayoutTimer()
         wallpaperLog.notice("context \(self.contextID, privacy: .public) playing Snoopy, layer \(self.saver.layer == nil ? "missing" : "attached", privacy: .public)")
+    }
+
+    /// Run layout polling only while actively animating; pause the timer while
+    /// suspended (display asleep) or in still power-saving mode so the CPU can
+    /// deep-idle without 4 Hz wakeups.
+    private func updateLayoutTimer() {
+        let needsTimer = !invalidated && !suspended && !saver.hostPowerSaving
+        if needsTimer, layoutTimer == nil {
+            let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                self.saver.layoutSubtreeIfNeeded()
+                self.followTopLayer()
+                self.root.layoutIfNeeded()
+            }
+            timer.tolerance = 0.05
+            RunLoop.main.add(timer, forMode: .common)
+            layoutTimer = timer
+        } else if !needsTimer {
+            layoutTimer?.invalidate()
+            layoutTimer = nil
+        }
     }
 
     func update(_ request: WallpaperRequest) {
         onMain {
+            guard !self.invalidated else { return }
+            if let newScale = request.scale, newScale != self.scale {
+                self.scale = newScale
+                self.prepare(self.root)
+            }
             // An update without a size keeps the current one.
             if let size = request.size, size != self.saver.frame.size {
                 let frame = CGRect(origin: .zero, size: size)
@@ -473,6 +620,8 @@ final class WallpaperPlayback {
                 CATransaction.commit()
                 self.saver.needsLayout = true
                 self.saver.layoutSubtreeIfNeeded()
+                self.followTopLayer()
+                self.root.layoutIfNeeded()
             }
             if let mode = request.presentationMode {
                 self.saver.hostPresentationMode = mode
@@ -488,7 +637,13 @@ final class WallpaperPlayback {
     }
 
     func advanceToNextScene() {
-        onMain { self.saver.advanceToNextScene() }
+        onMain {
+            guard !self.invalidated else { return }
+            self.saver.advanceToNextScene()
+            self.saver.layoutSubtreeIfNeeded()
+            self.followTopLayer()
+            self.root.layoutIfNeeded()
+        }
     }
 
     /// Snoopy.app fetches the weather the scenes follow. It stays running
@@ -496,20 +651,33 @@ final class WallpaperPlayback {
     /// running until something opens it. Opened once per extension process,
     /// so quitting it from its menu sticks until the next login.
     private static var openedCompanion = false
+    private static var launchingCompanion = false
     private static func launchCompanionIfNeeded() {
         let identifier = SnoopyCompanionBridge.identifier
-        guard !openedCompanion else { return }
-        openedCompanion = true
-        guard !SnoopyCompanionBridge.isDisabled,
-              NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty,
-              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) else { return }
+        guard !openedCompanion, !launchingCompanion else { return }
+        guard !SnoopyCompanionBridge.isDisabled else { openedCompanion = true; return }
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty else {
+            openedCompanion = true
+            return
+        }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier),
+              let background = URL(string: "snoopy-screensaver://background") else { return }
+        launchingCompanion = true
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         configuration.addsToRecentItems = false
-        configuration.arguments = ["--background"]
-        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
-            if let error { wallpaperLog.error("Snoopy.app did not open: \(error.localizedDescription, privacy: .public)") }
-            else { wallpaperLog.notice("opened Snoopy.app for the weather") }
+        // A sandboxed caller's launch arguments never arrive, so a URL tells
+        // the app it was opened for the weather: menu bar only, no settings.
+        NSWorkspace.shared.open([background], withApplicationAt: url, configuration: configuration) { _, error in
+            DispatchQueue.main.async {
+                Self.launchingCompanion = false
+                if let error {
+                    wallpaperLog.error("Snoopy.app did not open: \(error.localizedDescription, privacy: .public)")
+                } else {
+                    Self.openedCompanion = true
+                    wallpaperLog.notice("opened Snoopy.app for the weather")
+                }
+            }
         }
     }
 
@@ -518,6 +686,12 @@ final class WallpaperPlayback {
     private func applyPowerSaving() {
         let value = suspended || WallpaperPowerState.shared.savesPower
         if saver.hostPowerSaving != value { saver.hostPowerSaving = value }
+        if !value {
+            saver.layoutSubtreeIfNeeded()
+            followTopLayer()
+            root.layoutIfNeeded()
+        }
+        updateLayoutTimer()
     }
 
     /// A screen saver that is not this wallpaper covers the desktop without
@@ -548,6 +722,8 @@ final class WallpaperPlayback {
 
     func invalidate() {
         onMain {
+            guard !self.invalidated else { return }
+            self.invalidated = true
             if let observer = self.saverObserver {
                 NotificationCenter.default.removeObserver(observer)
                 self.saverObserver = nil
@@ -565,7 +741,13 @@ final class WallpaperPlayback {
             self.layoutTimer?.invalidate()
             self.layoutTimer = nil
             self.saver.stopAnimation()
+            self.window.contentView = nil
+            self.window.close()
             _ = SnoopyCatchException { self.context.setValue(nil, forKey: "layer") }
+            let invalidateSelector = NSSelectorFromString("invalidate")
+            if self.context.responds(to: invalidateSelector) {
+                _ = SnoopyCatchException { _ = self.context.perform(invalidateSelector) }
+            }
             CATransaction.flush()
         }
     }
@@ -577,17 +759,56 @@ final class WallpaperPlayback {
     /// What the layer tree shows, for the lock screen and the login window.
     /// Movie frames are not part of a layer rendering; still scenes and
     /// composited sprites are.
+    /// WallpaperAgent exports the snapshot for the login window, which shows
+    /// it after a restart before the disk is unlocked (FileVault), and System
+    /// Settings shows it as the thumbnail. `CALayer.render(in:)` does not draw
+    /// AVPlayerLayer video, so a snapshot of the playing scene came out black;
+    /// a fixed still is drawn instead, at the display's pixel size.
     func snapshotSurface() -> IOSurface? {
+        let (size, currentScale): (CGSize, CGFloat) = Thread.isMainThread
+            ? (root.bounds.size, scale)
+            : DispatchQueue.main.sync { (self.root.bounds.size, self.scale) }
+        if let image = Self.loginImage {
+            // The still is 3840 px wide; a larger surface only costs memory.
+            let factor = min(currentScale, 3840 / max(size.width, 1))
+            return Self.stillSurface(image, width: Int((size.width * factor).rounded()),
+                                     height: Int((size.height * factor).rounded()))
+        }
         let render = { () -> IOSurface? in
-            let size = self.root.bounds.size
-            return Self.surface(width: Int(size.width), height: Int(size.height)) { context in
+            let pixelWidth = Int((size.width * currentScale).rounded())
+            let pixelHeight = Int((size.height * currentScale).rounded())
+            return Self.surface(width: pixelWidth, height: pixelHeight) { context in
+                context.scaleBy(x: currentScale, y: currentScale)
                 self.root.render(in: context)
             }
         }
         return Thread.isMainThread ? render() : DispatchQueue.main.sync(execute: render)
     }
 
-    static func placeholderSurface() -> IOSurface? { surface(width: 1024, height: 768) { _ in } }
+    static func placeholderSurface() -> IOSurface? {
+        if let image = loginImage { return stillSurface(image, width: image.width, height: image.height) }
+        return surface(width: 1024, height: 768) { _ in }
+    }
+
+    /// LoginWallpaper.png in the extension's resources: the doghouse
+    /// (101_IS001) with Snoopy and Woodstock (101_AP004, first Loop frame)
+    /// on the default palette colour #FAB85E with the halftone.
+    private static let loginImage: CGImage? = Bundle.main.url(forResource: "LoginWallpaper", withExtension: "png")
+        .flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
+        .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+
+    /// The still filling the surface, cropped rather than stretched on
+    /// displays that are not 16:9.
+    private static func stillSurface(_ image: CGImage, width: Int, height: Int) -> IOSurface? {
+        surface(width: width, height: height) { context in
+            let canvas = CGSize(width: max(width, 1), height: max(height, 1))
+            let fill = max(canvas.width / CGFloat(image.width), canvas.height / CGFloat(image.height))
+            let drawn = CGSize(width: CGFloat(image.width) * fill, height: CGFloat(image.height) * fill)
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: (canvas.width - drawn.width) / 2, y: (canvas.height - drawn.height) / 2,
+                                           width: drawn.width, height: drawn.height))
+        }
+    }
 
     private static func surface(width: Int, height: Int, draw: (CGContext) -> Void) -> IOSurface? {
         let width = max(width, 1), height = max(height, 1)
@@ -643,15 +864,20 @@ final class WallpaperSaverState {
         if running {
             // Any input ends a screen saver. Input well after its start means
             // it is over even if the notification of its end was missed, so
-            // the desktop cannot stay silent.
-            inputWatch = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+            // the desktop cannot stay silent (except while the screen is locked).
+            let timer = Timer(timeInterval: 5, repeats: true) { _ in
                 let state = WallpaperSaverState.shared
+                if let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+                   (session["CGSSessionScreenIsLocked"] as? Bool) == true { return }
                 guard let anyInput = CGEventType(rawValue: ~0) else { return }
                 let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
                 if idle.isFinite, ProcessInfo.processInfo.systemUptime - idle > state.startedAt + 3 {
                     state.set(false, reason: "input")
                 }
             }
+            timer.tolerance = 1.5
+            RunLoop.main.add(timer, forMode: .common)
+            inputWatch = timer
         }
         NotificationCenter.default.post(name: Self.didChange, object: nil)
     }

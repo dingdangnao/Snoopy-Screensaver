@@ -5,11 +5,15 @@ public struct SelectionEngine: Sendable {
     public init(scorer: RelevancyScorer = RelevancyScorer()) { self.scorer = scorer }
 
     public func choose(from assets: [AssetRecord], context: SelectionContext, memory: inout SelectionMemory, seed: UInt64 = 0) -> AssetRecord? {
-        let scored = assets.compactMap { asset -> RelevancyScorer.ScoredAsset? in
+        var seen = Set<String>()
+        let unique = assets.filter { seen.insert($0.id).inserted }.sorted { $0.id < $1.id }
+        let scored = unique.compactMap { asset -> RelevancyScorer.ScoredAsset? in
             guard let score = scorer.score(asset, context: context, memory: memory) else { return nil }
             return .init(asset: asset, score: score)
         }
-        let candidates = scored.isEmpty ? assets.filter { !$0.hasConditions } : scored.map(\.asset)
+        let candidates = scored.isEmpty
+            ? unique.filter { $0.integrity?.valid != false && !$0.hasConditions }
+            : scored.map(\.asset)
         guard !candidates.isEmpty else { return nil }
         let best: [AssetRecord]
         if scored.isEmpty { best = candidates }

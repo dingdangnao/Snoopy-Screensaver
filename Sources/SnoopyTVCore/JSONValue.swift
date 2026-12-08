@@ -11,11 +11,13 @@ public enum JSONValue: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() { self = .null; return }
-        if let value = try? container.decode(String.self) { self = .string(value); return }
-        if let value = try? container.decode(Bool.self) { self = .bool(value); return }
-        if let value = try? container.decode(Double.self) { self = .number(value); return }
+        // Order matches asset-index.json value frequency (objects, strings,
+        // arrays, bools, numbers) to halve thrown DecodingErrors on load.
         if let value = try? container.decode([String: JSONValue].self) { self = .object(value); return }
-        self = .array(try container.decode([JSONValue].self))
+        if let value = try? container.decode(String.self) { self = .string(value); return }
+        if let value = try? container.decode([JSONValue].self) { self = .array(value); return }
+        if let value = try? container.decode(Bool.self) { self = .bool(value); return }
+        self = .number(try container.decode(Double.self))
     }
 
     public func encode(to encoder: Encoder) throws {

@@ -303,7 +303,15 @@ final class SnoopySaverView: ScreenSaverView {
     /// Opening a movie only to read its length blocks the main thread while
     /// the outgoing surface is held on its last frame.
     private var mediaDurations: [URL: TimeInterval] = [:]
+    /// Reuse AVURLAsset handles across a session so seamless composition and
+    /// duration reads avoid reparsing QuickTime atoms on the main thread.
+    private var urlAssetCache: [URL: AVURLAsset] = [:]
+    /// Whether each wipe (category and pair) has all its media. Choosing an
+    /// ActiveScene asks for dozens of them, each a few file-system lookups,
+    /// on the main thread while the outgoing surface is held.
+    private var sceneTransitionPlayability: [String: Bool] = [:]
     private var idleBackdropImage: (url: URL, maxPixelSize: Int, image: CGImage)?
+    private lazy var cachedHalftoneNSImage: NSImage? = halftoneImageURL().flatMap(NSImage.init(contentsOf:))
     private let ambientAudio = SnoopyAmbientAudio()
     private var ambientPlanKey: String?
     private var soundSuppressed = false
@@ -810,6 +818,7 @@ final class SnoopySaverView: ScreenSaverView {
         decodedFrameCache.invalidate(clearCache: true)
         idleBackdropImage = nil
         mediaDurations.removeAll()
+        urlAssetCache.removeAll()
         startupFadeView?.removeFromSuperview()
         startupFadeView = nil
         layer?.backgroundColor = NSColor.black.cgColor
@@ -1311,6 +1320,8 @@ final class SnoopySaverView: ScreenSaverView {
     deinit {
         missingAssetsTimer?.invalidate()
         displaySyncTimer?.invalidate()
+        stillTimer?.invalidate()
+        stillExitPoll?.invalidate()
         if let displaySyncObserver { DistributedNotificationCenter.default().removeObserver(displaySyncObserver) }
         if let screenSaverStopObserver { DistributedNotificationCenter.default().removeObserver(screenSaverStopObserver) }
         presentationObservers.forEach(DistributedNotificationCenter.default().removeObserver)
@@ -1454,7 +1465,7 @@ final class SnoopySaverView: ScreenSaverView {
         guard let location = Self.resolvePlaybackPack(resources: resources, sourceRoot: sourceRoot) else {
             store = nil; playbackGraph = nil; derivedMediaStore = nil
             spriteAudio = nil; ambientBeds = nil; spriteAudioByMediaURL.removeAll()
-            mediaDurations.removeAll(); idleBackdropImage = nil
+            mediaDurations.removeAll(); urlAssetCache.removeAll(); sceneTransitionPlayability.removeAll(); idleBackdropImage = nil
             if missingAssetsView == nil { NSLog("SnoopyTVScreenSaver: 素材包不可用") }
             showMissingAssets()
             return
@@ -1463,11 +1474,13 @@ final class SnoopySaverView: ScreenSaverView {
         playbackGraph = PlaybackGraph(assets: location.assetStore.index.assets)
         spriteAudioByMediaURL.removeAll()
         mediaDurations.removeAll()
+        urlAssetCache.removeAll()
+        sceneTransitionPlayability.removeAll()
         idleBackdropImage = nil
         spriteAudio = SpriteAudioCatalog(store: location.assetStore)
         ambientBeds = AmbientBedResolver(store: location.assetStore)
         derivedMediaStore = ProcessInfo.processInfo.environment["SNOOPY_DISABLE_DERIVED_MEDIA"] == "1"
-            ? nil : location.derivedMediaRoot.flatMap(DerivedMediaStore.init(root:))
+            ? nil : (location.derivedMediaStore ?? location.derivedMediaRoot.flatMap(DerivedMediaStore.init(root:)))
     }
 
     private func halftoneImageURL() -> URL? {
@@ -2168,9 +2181,10 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     /// Remembers today's weather and returns yesterday's, for the
-    /// WeatherBooster.
+    /// WeatherBooster. The moon phase counts as a weather condition, as the
+    /// packs author it, so a phase is new only on its first day.
     private func recordAndRecallWeather(_ context: SelectionContext) -> Set<String>? {
-        memory.recordWeather(context.weatherConditions, onDay: Self.dayKey(for: context.date))
+        memory.recordWeather(context.weatherConditions.union(context.moonPhases), onDay: Self.dayKey(for: context.date))
         return Calendar.current.date(byAdding: .day, value: -1, to: context.date)
             .map(Self.dayKey).flatMap { memory.weather(onDay: $0) }
     }
@@ -2419,10 +2433,12 @@ final class SnoopySaverView: ScreenSaverView {
             alignedStartObservations.append(observation)
             return
         }
+        let generation = animationGeneration
         let start = CMTime(seconds: max(0, time), preferredTimescale: 600)
-        player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak player] _ in
+        player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
             DispatchQueue.main.async {
-                guard let player, player.status == .readyToPlay else { return }
+                guard finished, let self, !self.isStopping, self.animationGeneration == generation,
+                      let player, player.status == .readyToPlay, player.currentItem != nil else { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 let late = max(0, now + 0.15 - uptime)
                 player.automaticallyWaitsToMinimizeStalling = false
@@ -2505,6 +2521,12 @@ final class SnoopySaverView: ScreenSaverView {
         holdingActiveFrameForIdleEntry = true
         idleEntryStartScheduled = false
         let movingTime = player?.currentTime().seconds ?? 0
+        // Clamp an explicit "Next scene" request so it never pushes the Hide
+        // past the movie's authored valid visual end into an invalid tail.
+        let effectiveRequestedTime = requestedMovieTime.map { requested in
+            if let authoredEnd = idleEntryMovieTime { return min(requested, authoredEnd) }
+            return requested
+        }
         // Prepare mask/outline/ST ahead of the authored overlap window while
         // the ActiveScene keeps moving; they start on its clock. Only a
         // preroll slower than the lead freezes on the first overlap frame, so
@@ -2517,10 +2539,10 @@ final class SnoopySaverView: ScreenSaverView {
                     player.pause()
                 }
             }
-        } else if requestedMovieTime == nil {
+        } else if effectiveRequestedTime == nil {
             player?.pause()
         }
-        if let requestedMovieTime {
+        if let requestedMovieTime = effectiveRequestedTime {
             // The movie has plenty left to play, so the wipe never waits on
             // a frozen frame: it starts on that movie time, or as soon as
             // it is drawable. The movie's sound leaves with its picture.
@@ -2668,6 +2690,17 @@ final class SnoopySaverView: ScreenSaverView {
     private func sceneTransitionIsPlayable(
         _ selection: SceneTransitionSelection, from store: AssetStore
     ) -> Bool {
+        let key = selection.categoryID + "|" + selection.pairID
+        if let known = sceneTransitionPlayability[key] { return known }
+        // Kept until the pack is loaded again (each start of the saver).
+        let playable = sceneTransitionMediaExists(selection, from: store)
+        sceneTransitionPlayability[key] = playable
+        return playable
+    }
+
+    private func sceneTransitionMediaExists(
+        _ selection: SceneTransitionSelection, from store: AssetStore
+    ) -> Bool {
         guard let graph = playbackGraph else { return false }
         for parameterID in [selection.hideParametersID, selection.revealParametersID] {
             guard let parameterID, let parameter = graph.assetsByID[parameterID],
@@ -2760,9 +2793,7 @@ final class SnoopySaverView: ScreenSaverView {
             transitionLayers.append(overlayLayer)
         }
 
-        if let halftoneURL = halftoneImageURL(),
-           let source = CGImageSourceCreateWithURL(halftoneURL as CFURL, nil),
-           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+        if let image = stillHalftoneImage {
             let halftone = CALayer()
             halftone.frame = bounds
             halftone.contents = image
@@ -3365,7 +3396,8 @@ final class SnoopySaverView: ScreenSaverView {
         palette: (background: NSColor, overlay: NSColor?),
         pendingPoseID: String?,
         visitor: VisitorPlaybackPlan? = nil,
-        characterAnimationKind: CharacterAnimationKind? = nil
+        characterAnimationKind: CharacterAnimationKind? = nil,
+        recordedCharacterAnimations: [(CharacterAnimationKind, TimeInterval)] = []
     ) -> Bool {
         guard !plan.urls.isEmpty, let seamlessItem = seamlessVideoItem(for: plan.urls) else { return false }
         // A joining display starts the character where the leader has it.
@@ -3472,7 +3504,7 @@ final class SnoopySaverView: ScreenSaverView {
         var didStart = false
         var abandonIncoming: ((String) -> Void)!
 
-        abandonIncoming = { [weak self, weak queue, weak host] reason in
+        abandonIncoming = { [weak self, weak queue, weak host, weak videoLayer] reason in
             guard let self, let queue, let host, !didStart,
                   self.compositePlaybackGeneration == generation,
                   self.player === queue else { return }
@@ -3483,6 +3515,11 @@ final class SnoopySaverView: ScreenSaverView {
             self.compositeVideoReadyObservation = nil
             self.compositeBackdropReadyObservation = nil
             self.compositeItemStatusObservation = nil
+            if let observer = self.playerBoundaryObserver {
+                queue.removeTimeObserver(observer)
+                self.playerBoundaryObserver = nil
+            }
+            self.compositeTimeline = nil
             if let observer = self.playerEndObserver { NotificationCenter.default.removeObserver(observer) }
             if let observer = self.playerFailureObserver { NotificationCenter.default.removeObserver(observer) }
             self.playerEndObserver = nil
@@ -3544,7 +3581,11 @@ final class SnoopySaverView: ScreenSaverView {
             self.retirePreviousPlaybackSurfaces()
             CATransaction.commit()
             self.revealStartupFadeIfNeeded()
-            if let characterAnimationKind {
+            if !recordedCharacterAnimations.isEmpty {
+                for (kind, duration) in recordedCharacterAnimations {
+                    self.sessionState.recordCharacterAnimation(kind, duration: duration)
+                }
+            } else if let characterAnimationKind {
                 self.sessionState.recordCharacterAnimation(characterAnimationKind, duration: estimatedSeconds)
             }
             self.installWatchdog(defaultSeconds: max(estimatedSeconds, visitorSeconds) + 3)
@@ -3650,9 +3691,17 @@ final class SnoopySaverView: ScreenSaverView {
         }
     }
 
+    private func cachedURLAsset(for url: URL) -> AVURLAsset {
+        if let existing = urlAssetCache[url] { return existing }
+        if urlAssetCache.count >= 256 { urlAssetCache.removeAll(keepingCapacity: true) }
+        let asset = AVURLAsset(url: url)
+        urlAssetCache[url] = asset
+        return asset
+    }
+
     private func mediaDuration(of url: URL) -> TimeInterval {
         if let known = mediaDurations[url] { return known }
-        let seconds = AVURLAsset(url: url).duration.seconds
+        let seconds = cachedURLAsset(for: url).duration.seconds
         mediaDurations[url] = seconds
         return seconds
     }
@@ -3673,20 +3722,12 @@ final class SnoopySaverView: ScreenSaverView {
         ) else { return nil }
         var cursor = CMTime.zero
         var copiedTransform = false
-        var assetCache: [URL: AVURLAsset] = [:]
         let audible = emitsSound
         var soundTrack: AVMutableCompositionTrack?
         var soundClips: [String] = []
         do {
             for url in urls {
-                let asset: AVURLAsset
-                if let cached = assetCache[url] {
-                    asset = cached
-                } else {
-                    let created = AVURLAsset(url: url)
-                    assetCache[url] = created
-                    asset = created
-                }
+                let asset = cachedURLAsset(for: url)
                 guard let source = asset.tracks(withMediaType: .video).first else { return nil }
                 let duration = asset.duration
                 guard duration.isValid, CMTimeCompare(duration, .zero) > 0 else { return nil }
@@ -3705,8 +3746,7 @@ final class SnoopySaverView: ScreenSaverView {
                 if audible, let variants = spriteAudioByMediaURL[url],
                    let clipURL = variants.filter({ variants.count == 1 || $0.lastPathComponent != soundClips.last })
                        .randomElement() {
-                    let clip = assetCache[clipURL] ?? AVURLAsset(url: clipURL)
-                    assetCache[clipURL] = clip
+                    let clip = cachedURLAsset(for: clipURL)
                     if let sound = clip.tracks(withMediaType: .audio).first,
                        let track = soundTrack ?? composition.addMutableTrack(
                            withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid
@@ -3827,9 +3867,9 @@ final class SnoopySaverView: ScreenSaverView {
         } else {
             queue.play()
         }
-        if ProcessInfo.processInfo.environment["SNOOPY_FORCE_VISITOR_ID"] == nil,
+        if join == nil, ProcessInfo.processInfo.environment["SNOOPY_FORCE_VISITOR_ID"] == nil,
            nextVisitorScheduleIndex < visitorScheduleTimes.count {
-            let elapsed = idleSceneStartedAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0
+            let elapsed = idleSceneStartedAt.map { decisionUptime - $0 } ?? 0
             NSLog("SnoopyTVScreenSaver: visitor schedule fired index=%d target=%.1f actual=%.1f",
                   nextVisitorScheduleIndex, visitorScheduleTimes[nextVisitorScheduleIndex], elapsed)
             nextVisitorScheduleIndex += 1
@@ -3885,7 +3925,7 @@ final class SnoopySaverView: ScreenSaverView {
             addSubview(view)
             overlayView = view
         }
-        if let url = halftoneImageURL(), let image = NSImage(contentsOf: url) {
+        if let image = cachedHalftoneNSImage {
             let view = NSImageView(frame: bounds)
             view.autoresizingMask = [.width, .height]
             view.image = image
@@ -4177,11 +4217,25 @@ final class SnoopySaverView: ScreenSaverView {
             urls: plans.flatMap(\.urls), sprite: firstPlan.sprite,
             loopCount: plans.reduce(0) { $0 + $1.loopCount }, roles: plans.flatMap(\.roles)
         )
+        // Record the authored kind durations (AP/Moment + trailing BP) when the
+        // surface commits so `sessionState.characterRatio` tracks Apple's
+        // 71% / 20% / 9% mix instead of leaving AP/Moment at 0%.
+        let recorded: [(CharacterAnimationKind, TimeInterval)] = zip(sequence.assets, plans).compactMap { asset, plan in
+            let kind: CharacterAnimationKind?
+            switch asset.kind {
+            case "characterAdditionalPose": kind = .additionalPose
+            case "characterMoment": kind = .moment
+            case "characterBasePose": kind = .basePose
+            default: kind = nil
+            }
+            return kind.map { ($0, estimatedDuration(of: plan.urls)) }
+        }
         return startVideoComposition(
             assetID: "\(idle.id)+" + sequence.assets.map(\.id).joined(separator: "+"),
             backgroundImage: backgroundImageURL, backgroundVideo: backgroundVideoURL,
             backgroundSprite: backgroundSprite, plan: combined, palette: palette,
-            pendingPoseID: sequence.endPoseID, visitor: visitor
+            pendingPoseID: sequence.endPoseID, visitor: visitor,
+            recordedCharacterAnimations: recorded
         )
     }
 
@@ -4377,7 +4431,6 @@ final class SnoopySaverView: ScreenSaverView {
             default: loop.append(contentsOf: urls)
             }
         }
-        if loop.isEmpty { loop = intro.isEmpty ? outro : intro }
         var result = intro
         result.append(contentsOf: loop)
         // `minimumDuration` is retained for source compatibility with older
@@ -4842,12 +4895,14 @@ final class SnoopySaverView: ScreenSaverView {
         if let host = backgroundVideoHostView {
             host.frame = compositeFrame(for: backgroundSprite)
             backgroundVideoLayer?.frame = host.bounds
+            backgroundVideoPlaceholderLayer?.frame = host.bounds
         }
         overlayView?.frame = bounds
         frameView?.frame = compositeFrame(for: foregroundSprite)
         if let host = compositeVideoHostView {
             host.frame = compositeFrame(for: foregroundSprite)
             compositeVideoLayer?.frame = host.bounds
+            compositeVideoPlaceholderLayer?.frame = host.bounds
         }
         if let host = visitorHostView {
             host.frame = visitorIsFullscreenEffect

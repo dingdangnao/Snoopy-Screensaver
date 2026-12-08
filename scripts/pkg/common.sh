@@ -19,7 +19,13 @@ pkg_require_user_home() {
 
 pkg_require_contained_parent() {
   local path="$1" resolved
-  while [ ! -e "$path" ]; do path="$(/usr/bin/dirname "$path")"; done
+  # Stop at symlinks too (`-L`), so a dangling symlink cannot be skipped past
+  # to a valid ancestor directory.
+  while [ ! -e "$path" ] && [ ! -L "$path" ]; do path="$(/usr/bin/dirname "$path")"; done
+  if [ -L "$path" ] && [ ! -e "$path" ]; then
+    echo '安装目录不能包含悬空符号链接。' >&2
+    return 77
+  fi
   [ -d "$path" ] || return 77
   resolved="$(cd "$path" && pwd -P)"
   case "$resolved/" in

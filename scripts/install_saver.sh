@@ -84,14 +84,18 @@ fi
 # is moved to the backup with the other old programs. Anything else there of
 # that name is left alone.
 APP_ELSEWHERE=""
-if [ "$APP_DEST" != "$APPS_IN_HOME" ]; then
-  for candidate in "$APPS_IN_HOME/Snoopy.app" "$APPS_IN_HOME/SNOOPY.app"; do
-    [ -d "$candidate" ] || continue
-    if [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$candidate/Contents/Info.plist" 2>/dev/null || true)" = com.dingdangnao.snoopy.companion ]; then
-      APP_ELSEWHERE="$candidate"
-      break
-    fi
-  done
+if [ "$APP_DEST" != "$APPS_IN_HOME" ] && [ -d "$APPS_IN_HOME" ]; then
+  REAL_APP_DEST="$(cd "$APP_DEST" && pwd -P)"
+  REAL_APPS_IN_HOME="$(cd "$APPS_IN_HOME" && pwd -P)"
+  if [ "$REAL_APP_DEST" != "$REAL_APPS_IN_HOME" ]; then
+    for candidate in "$APPS_IN_HOME/Snoopy.app" "$APPS_IN_HOME/SNOOPY.app"; do
+      [ -d "$candidate" ] || continue
+      if [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$candidate/Contents/Info.plist" 2>/dev/null || true)" = com.dingdangnao.snoopy.companion ]; then
+        APP_ELSEWHERE="$candidate"
+        break
+      fi
+    done
+  fi
 fi
 mkdir -p "$DEST" "$APP_DEST" "$BACKUP"
 STAGING="$(mktemp -d "$DEST/.Snoopy-install.XXXXXX")"
@@ -115,7 +119,7 @@ LOGIN_ENABLED=0
 LOGIN_RELEASED=0
 LOGIN_TAKEN=0
 if [ -n "$LOGIN_APP" ] && [ -x "$LOGIN_APP/Contents/MacOS/SnoopyCompanion" ] \
-    && "$LOGIN_APP/Contents/MacOS/SnoopyCompanion" --login-item-status 2>/dev/null | grep -q '"status":"enabled"'; then
+    && "$LOGIN_APP/Contents/MacOS/SnoopyCompanion" --login-item-status 2>/dev/null | grep -Eq '"status":"(enabled|requiresApproval)"'; then
   LOGIN_ENABLED=1
 fi
 cleanup() {
@@ -166,8 +170,10 @@ while IFS= read -r pid; do
 done < <(pgrep -u "$(id -u)" -x SnoopyCompanion || true)
 if [ "${#COMPANION_PIDS[@]}" -gt 0 ]; then
   COMPANION_WAS_RUNNING=1
+  QUIT_HELPER_PID=""
   if [ -x "$OLD_COMPANION/Contents/MacOS/SnoopyCompanion" ]; then
     "$OLD_COMPANION/Contents/MacOS/SnoopyCompanion" --command quitForUpdate >/dev/null 2>&1 &
+    QUIT_HELPER_PID=$!
   fi
   for ((attempt=0; attempt<20; attempt++)); do
     remaining=0
@@ -188,12 +194,18 @@ if [ "${#COMPANION_PIDS[@]}" -gt 0 ]; then
     [ "$remaining" -eq 0 ] && break
     sleep 0.25
   done
+  # Ensure the quitForUpdate helper cannot outlive the old companion and race
+  # with the bundle move or kill the newly installed app.
+  if [ -n "$QUIT_HELPER_PID" ] && kill -0 "$QUIT_HELPER_PID" 2>/dev/null; then
+    kill -TERM "$QUIT_HELPER_PID" 2>/dev/null || true
+    wait "$QUIT_HELPER_PID" 2>/dev/null || true
+  fi
   if [ "$remaining" -ne 0 ]; then
     echo '控制程序未退出，已保留原安装。' >&2
     exit 4
   fi
 fi
-pkill -x legacyScreenSaver 2>/dev/null || true
+pkill -u "$(id -u)" -x legacyScreenSaver 2>/dev/null || true
 if [ "$LOGIN_ENABLED" -eq 1 ]; then
   "$LOGIN_APP/Contents/MacOS/SnoopyCompanion" --set-login-item disabled >/dev/null 2>&1 || true
   LOGIN_RELEASED=1
@@ -223,8 +235,8 @@ if [ -n "$APP_ELSEWHERE" ] && [ -d "$APP_ELSEWHERE" ]; then
   mv "$APP_ELSEWHERE" "$saved"
 fi
 # Another copy of this installer cannot enter here while INSTALL_LOCK is held.
-# Refuse an unexpected target created externally instead of nesting a .saver.
-if [ -e "$DEST/Snoopy.saver" ] || [ -e "$APP_TARGET" ]; then
+# Refuse an unexpected target (including a dangling symlink) created externally.
+if [ -e "$DEST/Snoopy.saver" ] || [ -L "$DEST/Snoopy.saver" ] || [ -e "$APP_TARGET" ] || [ -L "$APP_TARGET" ]; then
   echo '安装目录已被其他程序占用，已保留原安装备份。' >&2
   exit 4
 fi
@@ -236,15 +248,15 @@ NEW_PATHS+=("$APP_TARGET")
 # Register the canonical app last so Finder and Spotlight resolve the visible
 # application rather than the compatibility helper embedded in the saver.
 "$REGISTER" -f "$APP_TARGET" 2>/dev/null || true
-pkill -x legacyScreenSaver 2>/dev/null || true
+pkill -u "$(id -u)" -x legacyScreenSaver 2>/dev/null || true
 if [ "$LOGIN_ENABLED" -eq 1 ]; then
   LOGIN_TAKEN=1
   if ! "$APP_TARGET/Contents/MacOS/SnoopyCompanion" --set-login-item enabled >/dev/null 2>&1; then
     echo '未能恢复开机启动，请在 Snoopy 设置中重新打开。' >&2
   fi
 fi
-/usr/bin/open "$APP_TARGET"
 COMMITTED=1
+/usr/bin/open "$APP_TARGET" || echo '已安装完成，但未能自动打开 Snoopy.app。' >&2
 
 # Refresh discovery only after the new programs have launched successfully.
 # Killing the legacy extension alone leaves WallpaperAgent with a broken XPC

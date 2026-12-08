@@ -10,6 +10,17 @@ public struct AssetPackLocation: Sendable {
     public let derivedMediaRoot: URL?
     public let origin: Origin
     public let assetStore: AssetStore
+    public let derivedMediaStore: DerivedMediaStore?
+
+    public init(indexURL: URL, assetsRoot: URL, derivedMediaRoot: URL?,
+                origin: Origin, assetStore: AssetStore, derivedMediaStore: DerivedMediaStore? = nil) {
+        self.indexURL = indexURL
+        self.assetsRoot = assetsRoot
+        self.derivedMediaRoot = derivedMediaRoot
+        self.origin = origin
+        self.assetStore = assetStore
+        self.derivedMediaStore = derivedMediaStore
+    }
 }
 
 public enum AssetPackError: Error, LocalizedError {
@@ -214,8 +225,10 @@ public enum AssetPackSupport {
         try manager.createDirectory(at: parent, withIntermediateDirectories: true)
         let lockURL = parent.appendingPathComponent(".asset-install.lock")
         #if canImport(Darwin)
-        let descriptor = open(lockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
-        guard descriptor >= 0 else { throw AssetPackError.installationInProgress }
+        let descriptor = open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        guard descriptor >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
         defer { close(descriptor) }
         guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw AssetPackError.installationInProgress }
         defer { flock(descriptor, LOCK_UN) }
@@ -305,49 +318,83 @@ public enum AssetPackSupport {
         let store = try AssetStore(indexURL: indexURL, assetsRootOverride: assetsOverride)
         let playable = store.playableAssets()
         guard !playable.isEmpty else { throw IndexStoreError.noPlayableAssets }
+        let manager = FileManager.default
+        let entryKeys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        let entryKeySet = Set(entryKeys)
+        let resolvedAssetsRoot = store.resolvedAssetsRoot
         for asset in store.index.assets {
             let directory = try store.url(for: asset)
-            guard FileManager.default.fileExists(atPath: directory.path) else {
+            let entries: [URL]
+            do {
+                entries = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: entryKeys)
+            } catch {
                 throw AssetPackError.invalidFile(asset.assetPath)
+            }
+            var directEntries: [String: URLResourceValues] = [:]
+            directEntries.reserveCapacity(entries.count)
+            for entry in entries {
+                if let values = try? entry.resourceValues(forKeys: entryKeySet) {
+                    directEntries[entry.lastPathComponent] = values
+                }
             }
             var files: [String: Int?] = [:]
             for media in asset.media ?? [] {
                 if let name = media.name { files[name] = .some(media.bytes) }
-                if let relative = media.relativePath { _ = try AssetStore.containedURL(relative, in: store.assetsRoot) }
-            }
-            for sprite in asset.sprites {
-                for name in sprite.mediaFiles ?? [] where files[name] == nil { files[name] = .some(nil) }
-                for media in sprite.media ?? [] {
-                    if let name = media.name, files[name] == nil { files[name] = .some(media.bytes) }
-                    if let relative = media.relativePath { _ = try AssetStore.containedURL(relative, in: store.assetsRoot) }
+                if let relative = media.relativePath {
+                    _ = try AssetStore.containedURL(relative, inResolvedRoot: resolvedAssetsRoot)
                 }
             }
+            for sprite in asset.sprites {
+                // Record sprite.media (with expected byte lengths) before
+                // sprite.mediaFiles so byte-size checks are never shadowed.
+                for media in sprite.media ?? [] {
+                    if let name = media.name, (files[name] ?? nil) == nil { files[name] = .some(media.bytes) }
+                    if let relative = media.relativePath {
+                        _ = try AssetStore.containedURL(relative, inResolvedRoot: resolvedAssetsRoot)
+                    }
+                }
+                for name in sprite.mediaFiles ?? [] where files[name] == nil { files[name] = .some(nil) }
+            }
             for (name, expectedBytes) in files {
-                let url = try AssetStore.containedURL(name, in: directory)
-                let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-                guard values.isRegularFile == true,
-                      expectedBytes == nil || values.fileSize == expectedBytes else {
-                    throw AssetPackError.invalidFile(name)
+                if !name.isEmpty, !name.contains("/"), !name.contains("\0"),
+                   name != ".", name != "..",
+                   let values = directEntries[name], values.isSymbolicLink != true {
+                    guard values.isRegularFile == true,
+                          expectedBytes == nil || values.fileSize == expectedBytes else {
+                        throw AssetPackError.invalidFile(name)
+                    }
+                } else {
+                    let url = try AssetStore.containedURL(name, inResolvedRoot: directory)
+                    let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                    guard values.isRegularFile == true,
+                          expectedBytes == nil || values.fileSize == expectedBytes else {
+                        throw AssetPackError.invalidFile(name)
+                    }
                 }
             }
         }
         let derived = derivedOverride ?? indexURL.deletingLastPathComponent().appendingPathComponent("DerivedMedia")
         let derivedRoot: URL?
+        let verifiedDerivedStore: DerivedMediaStore?
         if let proxyStore = DerivedMediaStore(root: derived), !proxyStore.index.proxies.isEmpty {
             guard (try? derived.resourceValues(forKeys: [.isSymbolicLinkKey])).map({ $0.isSymbolicLink != true }) == true else {
                 throw AssetPackError.invalidFile("DerivedMedia")
             }
+            let resolvedDerived = derived.standardizedFileURL.resolvingSymlinksInPath()
             for proxy in proxyStore.index.proxies {
-                let file = try AssetStore.containedURL(proxy.relativePath, in: derived)
+                let file = try AssetStore.containedURL(proxy.relativePath, inResolvedRoot: resolvedDerived)
                 guard (try? file.resourceValues(forKeys: [.isRegularFileKey])).map({ $0.isRegularFile == true }) == true else {
                     throw AssetPackError.invalidFile(proxy.relativePath)
                 }
             }
             derivedRoot = derived
+            verifiedDerivedStore = proxyStore
         } else {
             derivedRoot = nil
+            verifiedDerivedStore = nil
         }
         return AssetPackLocation(indexURL: indexURL, assetsRoot: store.assetsRoot,
-                                 derivedMediaRoot: derivedRoot, origin: origin, assetStore: store)
+                                 derivedMediaRoot: derivedRoot, origin: origin,
+                                 assetStore: store, derivedMediaStore: verifiedDerivedStore)
     }
 }

@@ -171,6 +171,27 @@ final class SharedDisplayCoordinatorTests: XCTestCase {
         }
     }
 
+    func testFollowerDoesNotReadAnUnchangedSnapshotAgain() throws {
+        try temporary { directory in
+            let leader = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            let follower = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")
+            defer { leader.stop(); follower.stop() }
+            _ = try leader.poll()
+            let revision = try leader.publish(Data("scene".utf8))
+            XCTAssertEqual(try follower.poll()?.revision, revision)
+
+            // An unreadable file would throw if the poll read it again.
+            let snapshot = leader.coordinationDirectory.appendingPathComponent("snapshot.json")
+            XCTAssertEqual(chmod(snapshot.path, 0), 0)
+            XCTAssertNil(try follower.poll())
+            XCTAssertNil(try follower.poll())
+            XCTAssertEqual(chmod(snapshot.path, 0o600), 0)
+
+            let next = try leader.publish(Data("next scene".utf8))
+            XCTAssertEqual(try follower.poll()?.revision, next, "A new snapshot is still read")
+        }
+    }
+
     func testFollowerTakingOverIsToldItTookTheLead() throws {
         try temporary { directory in
             let leader = try SharedDisplayCoordinator(directory: directory, group: "wallpaper")

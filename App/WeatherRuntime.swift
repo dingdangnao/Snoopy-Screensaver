@@ -1,5 +1,6 @@
 import AppKit
 import CoreLocation
+import Network
 import Security
 import Darwin
 
@@ -28,17 +29,22 @@ enum WeatherCredentialStore {
         SnoopyPreferences.defaults.string(forKey: accountKey(provider)) ?? provider.rawValue
     }
 
+    private static let keychainLock = NSLock()
+
     // An optional namespace makes the real Keychain path testable with dummy
     // items. Application callers always use the production default service.
     static func save(provider: String, key: String, serviceName: String? = nil) throws {
         guard let value = SnoopyWeatherProvider(rawValue: provider), value.requiresKey else { return }
         let serviceName = serviceName ?? service
+        let previousAccount = account(for: value)
         let data = Data(key.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
         if data.isEmpty {
-            try deleteItem(serviceName: serviceName, account: account(for: value))
+            try deleteItem(serviceName: serviceName, account: previousAccount)
             // An explicit empty pointer prevents falling back to a legacy item
             // after the active credential has been cleared.
             SnoopyPreferences.defaults.set("", forKey: accountKey(value))
+            SnoopyPreferences.setCredentialPresent(false, for: value)
+            SnoopyPreferences.defaults.synchronize()
         } else {
             // A replacement is a new item owned only by this executable. An
             // older ad-hoc build may own the previous item's ACL: never edit
@@ -76,9 +82,14 @@ enum WeatherCredentialStore {
             // The pointer and presence/revision fields flush in one preferences
             // update only after the newly supplied value is proven readable.
             SnoopyPreferences.defaults.set(newAccount, forKey: accountKey(value))
+            SnoopyPreferences.setCredentialPresent(true, for: value)
+            SnoopyPreferences.defaults.synchronize()
+            // Best-effort cleanup of the superseded Keychain item so repeated
+            // key updates do not accumulate orphaned entries in login Keychain.
+            if !previousAccount.isEmpty && previousAccount != newAccount {
+                try? deleteItem(serviceName: serviceName, account: previousAccount)
+            }
         }
-        SnoopyPreferences.setCredentialPresent(!data.isEmpty, for: value)
-        SnoopyPreferences.defaults.synchronize()
     }
 
     static func setAvailability(_ readable: Bool, for provider: SnoopyWeatherProvider) {
@@ -144,8 +155,11 @@ enum WeatherCredentialStore {
     }
 
     private static func readItem(serviceName: String, account: String) throws -> String {
+        guard !account.isEmpty else { throw SnoopyWeatherError.missingKey }
         // Background reads must not display authorization dialogs on a saver.
-        // Restore the caller's interaction state rather than enabling it globally.
+        // Serialize toggling the process-global interaction flag.
+        keychainLock.lock()
+        defer { keychainLock.unlock() }
         var interactionAllowed: DarwinBoolean = true
         SecKeychainGetUserInteractionAllowed(&interactionAllowed)
         SecKeychainSetUserInteractionAllowed(false)
@@ -177,6 +191,7 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
     private var timeout: Task<Void, Never>?
     private var retry: Task<Void, Never>?
     private var hasRequested = false
+    private var isCancelled = false
     private var locatedFallback: SnoopyWeatherLocation?
     init(manager: CLLocationManager = CLLocationManager(), requestTimeout: TimeInterval = 20,
          retryDelay: TimeInterval = 1, locationServicesEnabled: @escaping () -> Bool = { CLLocationManager.locationServicesEnabled() }) {
@@ -184,28 +199,61 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
         self.locationServicesEnabled = locationServicesEnabled
         super.init(); manager.delegate = self; manager.desiredAccuracy = kCLLocationAccuracyKilometer
     }
+    deinit {
+        manager.delegate = nil
+    }
     func request(interactive: Bool) async throws -> SnoopyWeatherLocation {
         guard locationServicesEnabled() else { throw SnoopyWeatherError.service(LM("系统定位已关闭")) }
         let status = manager.authorizationStatus
         if status == .denied || status == .restricted { throw SnoopyWeatherError.service(LM("未获得定位权限")) }
         if status == .notDetermined && !interactive { throw SnoopyWeatherError.service(LM("请先获取系统位置")) }
+        try Task.checkCancellation()
         return try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { continuation in
-                self.continuation = continuation
-                timeout = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: UInt64((self?.requestTimeout ?? 20) * 1_000_000_000))
-                    guard !Task.isCancelled else { return }
-                    guard let self else { return }
-                    if let fallback = self.locatedFallback { self.finish(.success(fallback)) }
-                    else { self.finish(.failure(SnoopyWeatherError.service(LM("定位超时")))) }
+                if self.isCancelled || Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
                 }
-                if status == .notDetermined { manager.requestWhenInUseAuthorization() }
-                else { requestOnce() }
+                self.continuation = continuation
+                if status == .notDetermined {
+                    // The system prompt may be left open; give up after a
+                    // while instead of holding the refresh forever.
+                    waitingForPermission = true
+                    startTimeoutIfNeeded(seconds: max(requestTimeout, Self.permissionTimeout))
+                    manager.requestWhenInUseAuthorization()
+                } else {
+                    requestOnce()
+                }
             }
-        }, onCancel: { [weak self] in Task { @MainActor in self?.finish(.failure(CancellationError())) } })
+        }, onCancel: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.isCancelled = true
+                self.finish(.failure(CancellationError()))
+            }
+        })
+    }
+    private static let permissionTimeout: TimeInterval = 120
+    private var waitingForPermission = false
+    private func startTimeoutIfNeeded(seconds: TimeInterval? = nil) {
+        guard timeout == nil else { return }
+        let limit = seconds ?? requestTimeout
+        timeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            if let fallback = self.locatedFallback { self.finish(.success(fallback)) }
+            else { self.finish(.failure(SnoopyWeatherError.service(LM("定位超时")))) }
+        }
     }
     private func requestOnce() {
         guard continuation != nil, !hasRequested else { return }
+        // Permission granted: the locating itself gets the usual limit.
+        // Retries keep the limit already running.
+        if waitingForPermission {
+            waitingForPermission = false
+            timeout?.cancel(); timeout = nil
+        }
+        startTimeoutIfNeeded()
         hasRequested = true; manager.requestLocation()
     }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -217,12 +265,17 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
     }
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard continuation != nil else { return }
-        guard let location = locations.last(where: { $0.horizontalAccuracy >= 0 && abs($0.timestamp.timeIntervalSinceNow) < 10 * 60 }) else { return }
+        guard let location = locations.last(where: { $0.horizontalAccuracy >= 0 && abs($0.timestamp.timeIntervalSinceNow) < 10 * 60 }) else {
+            // A one-shot request that delivered only a stale cached fix won't
+            // deliver another callback on its own; schedule a retry.
+            scheduleRetry()
+            return
+        }
         let latitude = location.coordinate.latitude, longitude = location.coordinate.longitude
         let cached = SnoopyPreferences.weatherLocation()
         let samePlace = cached.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: location) < 10_000 } ?? false
         let fallback = SnoopyWeatherLocation(
-            name: samePlace ? cached!.name : String(format: "%.2f, %.2f", latitude, longitude),
+            name: samePlace ? cached!.name : String(format: "%.2f, %.2f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude),
             latitude: latitude, longitude: longitude,
             timeZoneIdentifier: samePlace ? cached?.timeZoneIdentifier : TimeZone.current.identifier,
             obtainedAt: .now, source: "system", language: samePlace ? cached?.language : nil
@@ -256,6 +309,17 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
         }
     }
 
+    private func scheduleRetry() {
+        guard retry == nil, continuation != nil else { return }
+        hasRequested = false
+        retry = Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(nanoseconds: UInt64(self.retryDelay * 1_000_000_000))
+            guard !Task.isCancelled, self.continuation != nil else { return }
+            self.retry = nil; self.requestOnce()
+        }
+    }
+
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard continuation != nil else { return }
         if let locatedFallback { finish(.success(locatedFallback)); return }
@@ -263,14 +327,7 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
         if locationError.domain == kCLErrorDomain, locationError.code == CLError.locationUnknown.rawValue {
             // A one-shot request can temporarily lack a fix. Retry within the
             // original watchdog instead of immediately rejecting valid cache.
-            guard retry == nil else { return }
-            hasRequested = false
-            retry = Task { [weak self] in
-                guard let self else { return }
-                try? await Task.sleep(nanoseconds: UInt64(self.retryDelay * 1_000_000_000))
-                guard !Task.isCancelled, self.continuation != nil else { return }
-                self.retry = nil; self.requestOnce()
-            }
+            scheduleRetry()
             return
         }
         if locationError.domain == kCLErrorDomain, locationError.code == CLError.denied.rawValue {
@@ -282,7 +339,8 @@ final class WeatherLocationRequest: NSObject, @preconcurrency CLLocationManagerD
         guard let continuation else { return }
         self.continuation = nil; timeout?.cancel(); timeout = nil
         retry?.cancel(); retry = nil
-        geocodeTimeout?.cancel(); geocodeTimeout = nil; geocoder.cancelGeocode(); manager.stopUpdatingLocation()
+        geocodeTimeout?.cancel(); geocodeTimeout = nil; geocoder.cancelGeocode()
+        manager.stopUpdatingLocation(); manager.delegate = nil
         continuation.resume(with: result)
     }
 }
@@ -300,6 +358,9 @@ final class WeatherRuntime {
     private var pendingRefresh: (force: Bool, interactive: Bool)?
     private var lockFD: Int32 = -1
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var wakeDebounce: DispatchWorkItem?
+    private var pathMonitor: NWPathMonitor?
+    private var networkWasOffline = false
     private let locationRequest: (Bool) async throws -> SnoopyWeatherLocation
     private let makeSession: () -> URLSession
     private let credentialRead: (SnoopyWeatherProvider) throws -> String
@@ -308,6 +369,10 @@ final class WeatherRuntime {
     var isRefreshing: Bool { task != nil }
     var isUsageActive: Bool { usageActive }
     var nextRefreshAt: Date? { timer?.fireDate }
+
+    deinit {
+        if lockFD >= 0 { flock(lockFD, LOCK_UN); close(lockFD); lockFD = -1 }
+    }
 
     init(locationRequest: ((Bool) async throws -> SnoopyWeatherLocation)? = nil, makeSession: (() -> URLSession)? = nil,
          minimumRefreshDelay: TimeInterval = 5, retryDelayScale: Double = 1,
@@ -340,12 +405,43 @@ final class WeatherRuntime {
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.sessionDidBecomeActiveNotification] {
             workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    // Debounce wake refreshes so Wi-Fi has a moment to
+                    // reassociate instead of burning a 5-minute offline backoff.
+                    self.wakeDebounce?.cancel()
+                    let work = DispatchWorkItem { [weak self] in self?.refresh() }
+                    self.wakeDebounce = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+                }
             })
         }
+        // Experimental: monitor network reachability so recovering from offline
+        // immediately clears transient network backoff and refreshes weather.
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = path.status == .satisfied
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !satisfied {
+                    self.networkWasOffline = true
+                } else if self.networkWasOffline {
+                    self.networkWasOffline = false
+                    if self.suspendedConfiguration == nil, self.failureCount > 0 {
+                        self.nextRetry = .distantPast
+                        SnoopyPreferences.defaults.removeObject(forKey: "SnoopyWeatherRetryAfter")
+                    }
+                    self.refresh()
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
+        pathMonitor = monitor
     }
     func stop() {
         usageActive = false; timer?.invalidate(); timer = nil
+        wakeDebounce?.cancel(); wakeDebounce = nil
+        pathMonitor?.cancel(); pathMonitor = nil
         pendingRefresh = nil; task?.cancel()
         workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         workspaceObservers.removeAll()
@@ -489,6 +585,7 @@ final class WeatherRuntime {
                 if !SnoopyPreferences.weatherEnabled {
                     SnoopyPreferences.weatherStatusMessage = locationWarning == nil
                         ? SnoopyWeatherStatus.locationUpdated : SnoopyWeatherStatus.usingCachedLocation
+                    SnoopyPreferences.defaults.synchronize()
                     return
                 }
                 let key = try credential ?? self.credentialRead(provider)
@@ -513,6 +610,7 @@ final class WeatherRuntime {
             }
             catch {
                 guard requestConfiguration == SnoopyPreferences.weatherConfigurationIdentifier else { return }
+                self.lastConfiguration = requestConfiguration
                 self.failureCount += 1
                 self.suspendedConfiguration = nil
                 if let error = error as? SnoopyWeatherError {
@@ -531,7 +629,7 @@ final class WeatherRuntime {
         let directory = SnoopyPreferences.weatherCacheDirectory
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
         catch { return false }
-        let fd = open(directory.appendingPathComponent("refresh.lock").path, O_CREAT | O_RDWR, 0o600)
+        let fd = open(directory.appendingPathComponent("refresh.lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return false }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); return false }
         lockFD = fd; return true

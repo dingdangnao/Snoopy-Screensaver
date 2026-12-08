@@ -27,7 +27,10 @@ enum LoginItemManager {
         guard let data = try? Data(contentsOf: agentURL),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let arguments = plist["ProgramArguments"] as? [String] else { return false }
-        return arguments.contains(Bundle.main.bundleURL.path)
+        let current = Bundle.main.bundleURL.standardizedFileURL.resolvingSymlinksInPath().path
+        return arguments.contains {
+            URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path == current
+        }
     }
 
     static var status: String {
@@ -51,11 +54,19 @@ enum LoginItemManager {
                 try? removeAgent()
                 return
             }
+            let statusBefore = service.status
             do {
                 try service.register()
                 try? removeAgent()
             } catch {
-                try installAgent()
+                // Only fall back to a LaunchAgent when SMAppService has no
+                // record for this bundle (legacy SNOOPY.app collision), never
+                // to override an explicit user denial in System Settings.
+                if statusBefore == .notFound || service.status == .notFound {
+                    try installAgent()
+                } else {
+                    throw error
+                }
             }
         } else {
             if service.status == .enabled || service.status == .requiresApproval {
@@ -63,6 +74,15 @@ enum LoginItemManager {
             }
             try removeAgent()
         }
+    }
+
+    /// Best-effort cleanup during uninstall, even if the app was moved/renamed.
+    static func unregisterForUninstall() {
+        let service = SMAppService.mainApp
+        if service.status == .enabled || service.status == .requiresApproval {
+            try? service.unregister()
+        }
+        try? removeAgent()
     }
 
     private static func installAgent() throws {

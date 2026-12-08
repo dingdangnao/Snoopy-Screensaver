@@ -24,9 +24,12 @@ final class WallpaperController {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
     private var reconcileWork: DispatchWorkItem?
-    private var sleeping = false
+    private var systemSleeping = false
+    private var displaysSleeping = false
+    private var sleeping: Bool { systemSleeping || displaysSleeping }
     private var sessionActive = true
     private var screenSaverActive = false
+    private var lastReportedState: (playing: Int, error: String?, covered: Bool, powerSaving: Bool)?
     /// Why the desktop keeps playing while the saver or lock screen covers it.
     /// Restarting only once the desktop was uncovered showed a black frame,
     /// a frozen frame, then motion: a saver exit can uncover it in 0.3 s.
@@ -53,31 +56,46 @@ final class WallpaperController {
         observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reconcileDisplays() }
         })
-        observers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.scheduleVisibilityUpdate() }
+        observers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let self, let window = notification.object as? NSWindow,
+                      self.surfaces.values.contains(where: { $0.window === window }) else { return }
+                self.scheduleVisibilityUpdate()
+            }
         })
         observers.append(center.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.powerSourceChanged() }
         })
         let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
-            workspaceObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sleeping = true; self?.updatePlayback() }
-            })
-        }
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
-            workspaceObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.sleeping = false
-                    // A charger unplugged during sleep sends no power notification.
-                    self.refreshPowerState()
-                    // Waking usually shows the lock screen; be ready under it.
+        workspaceObservers.append(workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.systemSleeping = true; self?.updatePlayback() }
+        })
+        workspaceObservers.append(workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.displaysSleeping = true; self?.updatePlayback() }
+        })
+        workspaceObservers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.systemSleeping = false
+                // A charger unplugged during sleep sends no power notification.
+                self.refreshPowerState()
+                // During Power Nap / Dark Wake displays remain asleep; do not
+                // start playback until displays actually wake.
+                if !self.displaysSleeping {
                     self.beginUncovering("wake")
                     self.reconcileDisplays()
                 }
-            })
-        }
+            }
+        })
+        workspaceObservers.append(workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.displaysSleeping = false
+                self.refreshPowerState()
+                self.beginUncovering("screens wake")
+                self.reconcileDisplays()
+            }
+        })
         workspaceObservers.append(workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.sessionActive = false; self?.updatePlayback() }
         })
@@ -92,6 +110,25 @@ final class WallpaperController {
             forName: Notification.Name("com.apple.screensaver.willstop"), object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.beginUncovering("saver willstop"); self?.updatePlayback() }
+        })
+        distributedObservers.append(distributed.addObserver(
+            forName: Notification.Name("com.apple.screensaver.didstop"), object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.coveredPlayback == .saverRunning else { return }
+                self.beginUncovering("saver didstop")
+                self.updatePlayback()
+            }
+        })
+        distributedObservers.append(distributed.addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.coveredPlayback != nil else { return }
+                self.note("screen unlocked")
+                self.endCoveredPlayback()
+                self.updatePlayback()
+            }
         })
         distributedObservers.append(distributed.addObserver(
             forName: Notification.Name("com.apple.screensaver.didstart"), object: nil, queue: .main
@@ -116,6 +153,18 @@ final class WallpaperController {
             powerSourceLoop = source
         }
         refreshPowerState()
+    }
+
+    deinit {
+        reconcileWork?.cancel()
+        coveredTimeout?.cancel()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        distributedObservers.forEach(DistributedNotificationCenter.default().removeObserver)
+        if let powerSourceLoop {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSourceLoop, .commonModes)
+            CFRunLoopSourceInvalidate(powerSourceLoop)
+        }
     }
 
     private func refreshPowerState() {
@@ -239,6 +288,7 @@ final class WallpaperController {
         enabled = false
         reconcileWork?.cancel()
         reconcileWork = nil
+        lastReportedState = nil
         endCoveredPlayback()
         removeAllSurfaces()
         observers.forEach(NotificationCenter.default.removeObserver)
@@ -247,7 +297,10 @@ final class WallpaperController {
         workspaceObservers.removeAll()
         distributedObservers.forEach(DistributedNotificationCenter.default().removeObserver)
         distributedObservers.removeAll()
-        if let powerSourceLoop { CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSourceLoop, .commonModes) }
+        if let powerSourceLoop {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSourceLoop, .commonModes)
+            CFRunLoopSourceInvalidate(powerSourceLoop)
+        }
         powerSourceLoop = nil
     }
 
@@ -308,7 +361,6 @@ final class WallpaperController {
             window.hidesOnDeactivate = false
             let surface = Surface(window: window)
             surfaces[id] = surface
-            window.orderFrontRegardless()
         }
         scheduleVisibilityUpdate()
     }
@@ -321,6 +373,7 @@ final class WallpaperController {
     }
 
     private func updatePlayback() {
+        reconcileWork?.cancel()
         reconcileWork = nil
         guard enabled else { return }
         // Once a desktop window is uncovered after the saver, it is over. A
@@ -357,17 +410,25 @@ final class WallpaperController {
                     }
                     setSoundSuppressed(covered, on: surface.saver)
                     setPowerSaving(powerSaving, on: surface.saver)
+                    surface.window.orderFrontRegardless()
                     surface.saver?.startAnimation()
                     surface.playing = true
                     errorTitle = nil
-                } catch { errorTitle = L("壁纸加载失败") }
+                } catch {
+                    surface.window.orderOut(nil)
+                    errorTitle = L("壁纸加载失败")
+                }
             } else if !shouldPlay && surface.playing {
                 note("stop display \(id)")
                 surface.saver?.stopAnimation()
                 surface.playing = false
             }
         }
-        onChange?()
+        let state = (surfaces.values.filter(\.playing).count, errorTitle, covered, powerSaving)
+        if lastReportedState == nil || lastReportedState! != state {
+            lastReportedState = state
+            onChange?()
+        }
     }
 
     /// An older installed saver may not have the property; KVC would throw.

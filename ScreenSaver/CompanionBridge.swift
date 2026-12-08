@@ -104,10 +104,13 @@ enum SnoopyCompanionBridge {
     }
 
     static func privateDirectory(_ name: String) throws -> URL {
-        let url = runtimeRoot.appendingPathComponent(name, isDirectory: true)
+        let url = name.isEmpty ? runtimeRoot : runtimeRoot.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: runtimeRoot.path)
+        if !name.isEmpty {
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        }
         return url
     }
 
@@ -134,8 +137,13 @@ enum SnoopyCompanionBridge {
 
     static func activeUsage() -> [Usage] {
         guard let directory = try? privateDirectory("Usage"),
-              let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
+              let urls = try? FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
+              ) else { return [] }
         return urls.compactMap { url in
+            // Skip hidden/in-flight atomic temp files so concurrent writers
+            // never have their temporary files deleted before rename.
+            guard url.pathExtension == "json" else { return nil }
             guard let data = try? Data(contentsOf: url),
                   let usage = try? JSONDecoder().decode(Usage.self, from: data),
                   usage.createdAt.timeIntervalSinceNow > -120,
@@ -184,8 +192,11 @@ enum SnoopyCompanionBridge {
 
     static func takeCommands() -> [String] {
         guard let directory = try? privateDirectory("Commands"),
-              let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
+              let urls = try? FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
+              ) else { return [] }
         let commands: [(String, Command)] = urls.compactMap { url in
+            guard url.pathExtension == "json" else { return nil }
             defer { try? FileManager.default.removeItem(at: url) }
             guard let data = try? Data(contentsOf: url),
                   let value = try? JSONDecoder().decode(Command.self, from: data),
@@ -227,36 +238,101 @@ enum SnoopyCompanionBridge {
         guard !isDisabled, let executable = applicationURL?.appendingPathComponent("Contents/MacOS/SnoopyCompanion") else {
             throw NSError(domain: "Snoopy", code: 1, userInfo: [NSLocalizedDescriptionKey: L("控制程序不可用")])
         }
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                let input = Pipe(), output = Pipe()
-                process.executableURL = executable
-                process.arguments = arguments
-                process.standardInput = input
-                process.standardOutput = output
-                process.standardError = FileHandle.nullDevice
-                do {
-                    try process.run()
-                    let timeout = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-                    timeout.schedule(deadline: .now() + 45)
-                    timeout.setEventHandler {
-                        guard process.isRunning else { return }
-                        process.terminate()
-                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
-                            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-                        }
-                    }
-                    timeout.resume()
-                    defer { timeout.cancel() }
-                    if let payload { try input.fileHandleForWriting.write(contentsOf: payload) }
-                    try input.fileHandleForWriting.close()
-                    let data = output.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-                    let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-                    continuation.resume(returning: (process.terminationStatus, json))
-                } catch { continuation.resume(throwing: error) }
+        let process = Process()
+        let stateLock = NSLock()
+        var cancelled = false
+        var started = false
+        let terminateProcess: () -> Void = {
+            stateLock.lock()
+            let shouldTerminate = started && process.isRunning
+            let pid = process.processIdentifier
+            stateLock.unlock()
+            guard shouldTerminate else { return }
+            process.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+                stateLock.lock()
+                let stillRunning = process.isRunning
+                stateLock.unlock()
+                if stillRunning, pid > 0 { kill(pid, SIGKILL) }
             }
+        }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    stateLock.lock()
+                    if cancelled {
+                        stateLock.unlock()
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    stateLock.unlock()
+                    let input = Pipe(), output = Pipe()
+                    // Prevent SIGPIPE from killing the host if the child exits
+                    // before reading stdin.
+                    _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+                    process.executableURL = executable
+                    process.arguments = arguments
+                    process.standardInput = input
+                    process.standardOutput = output
+                    process.standardError = FileHandle.nullDevice
+                    do {
+                        try process.run()
+                        stateLock.lock()
+                        started = true
+                        let alreadyCancelled = cancelled
+                        stateLock.unlock()
+                        if alreadyCancelled {
+                            terminateProcess()
+                        }
+                        let killEscalation = DispatchWorkItem {
+                            stateLock.lock()
+                            let stillRunning = process.isRunning
+                            let pid = process.processIdentifier
+                            stateLock.unlock()
+                            if stillRunning, pid > 0 { kill(pid, SIGKILL) }
+                        }
+                        let timeout = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+                        timeout.schedule(deadline: .now() + 45)
+                        timeout.setEventHandler {
+                            stateLock.lock()
+                            let stillRunning = process.isRunning
+                            stateLock.unlock()
+                            guard stillRunning else { return }
+                            process.terminate()
+                            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3, execute: killEscalation)
+                        }
+                        timeout.resume()
+                        defer {
+                            timeout.cancel()
+                            killEscalation.cancel()
+                        }
+                        do {
+                            if let payload { try input.fileHandleForWriting.write(contentsOf: payload) }
+                            try input.fileHandleForWriting.close()
+                        } catch {
+                            try? input.fileHandleForWriting.close()
+                            if process.isRunning { process.terminate() }
+                            process.waitUntilExit()
+                            throw error
+                        }
+                        let data = try output.fileHandleForReading.readToEnd() ?? Data()
+                        process.waitUntilExit()
+                        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                        continuation.resume(returning: (process.terminationStatus, json))
+                    } catch {
+                        if started && process.isRunning {
+                            process.terminate()
+                            process.waitUntilExit()
+                        }
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            stateLock.lock()
+            cancelled = true
+            stateLock.unlock()
+            terminateProcess()
         }
     }
 
@@ -282,9 +358,30 @@ private final class BridgeBundleMarker: NSObject {}
 enum SnoopySystemWallpaper {
     static let providerPrefix = "com.dingdangnao.snoopy."
     static var storeURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        AssetPackSupport.userHomeURL
             .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store/Index.plist")
     }
+
+    private struct StoreFileIdentity: Equatable {
+        let device: dev_t
+        let inode: UInt64
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            device = info.st_dev
+            inode = UInt64(info.st_ino)
+            size = info.st_size
+            mtimeSec = info.st_mtimespec.tv_sec
+            mtimeNsec = info.st_mtimespec.tv_nsec
+        }
+    }
+
+    private static let cacheLock = NSLock()
+    private static var cachedSelection: (identity: StoreFileIdentity, displays: [String], selection: Selection)?
 
     /// The Wallpaper pane of System Settings, where Snoopy is chosen.
     static func openSettings() {
@@ -308,16 +405,31 @@ enum SnoopySystemWallpaper {
     static var isSelected: Bool { selection.any }
 
     /// What the connected displays show, read from WallpaperAgent's store.
+    /// Cached by `Index.plist` POSIX file identity and connected display UUIDs
+    /// so repeated UI/menu/timer checks do not re-read and parse the plist.
     static var selection: Selection {
-        guard let data = try? Data(contentsOf: storeURL),
+        let url = storeURL
+        guard let identity = StoreFileIdentity(url) else { return Selection() }
+        let displays = connectedDisplayUUIDs
+        cacheLock.lock()
+        let cached = cachedSelection
+        cacheLock.unlock()
+        if let cached, cached.identity == identity, cached.displays == displays {
+            return cached.selection
+        }
+        guard let data = try? Data(contentsOf: url),
               let store = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         else { return Selection() }
-        let slots = SystemWallpaperStore.activeSlots(store: store, displays: connectedDisplayUUIDs)
+        let slots = SystemWallpaperStore.activeSlots(store: store, displays: displays)
         func showsSnoopy(_ slot: [String: Any]) -> Bool {
             SystemWallpaperStore.providers(slot).contains { $0.hasPrefix(providerPrefix) }
         }
-        return Selection(desktop: slots.desktop.contains(where: showsSnoopy),
-                         screenSaver: slots.idle.contains(where: showsSnoopy))
+        let result = Selection(desktop: slots.desktop.contains(where: showsSnoopy),
+                               screenSaver: slots.idle.contains(where: showsSnoopy))
+        cacheLock.lock()
+        cachedSelection = (identity, displays, result)
+        cacheLock.unlock()
+        return result
     }
 
     /// The UUIDs the store keys displays by, for every display connected now.

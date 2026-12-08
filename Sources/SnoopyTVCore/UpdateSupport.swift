@@ -12,30 +12,77 @@ public struct SnoopyVersion: Comparable, Hashable, Sendable, CustomStringConvert
     public let description: String
 
     public init?(_ text: String) {
-        var rest = Substring(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var rest = Substring(trimmed)
         if rest.first == "v" || rest.first == "V" { rest = rest.dropFirst() }
+        // Ignore SemVer build metadata (`+...`) for precedence and equality.
+        if let plus = rest.firstIndex(of: "+") {
+            let build = rest[rest.index(after: plus)...]
+            guard !build.isEmpty, build.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-_".contains($0)) }) else {
+                return nil
+            }
+            rest = rest[..<plus]
+        }
         let numeric = rest.prefix { $0.isASCII && ($0.isNumber || $0 == ".") }
         let numbers = numeric.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
         guard !numbers.isEmpty, !numbers.contains(nil) else { return nil }
-        let suffix = rest.dropFirst(numeric.count).drop { "-_+".contains($0) }
+        let suffix = rest.dropFirst(numeric.count).drop { "-_".contains($0) }
         guard suffix.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-_".contains($0)) }) else { return nil }
         self.numbers = numbers.map { $0! }
         self.prerelease = suffix.isEmpty ? nil : suffix.lowercased()
-        self.description = String(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        self.description = trimmed
     }
 
     private var significantNumbers: ArraySlice<Int> {
-        let last = numbers.lastIndex { $0 != 0 } ?? -1
+        guard let last = numbers.lastIndex(where: { $0 != 0 }) else { return numbers[0..<0] }
         return numbers[...last]
     }
 
+    /// Tokenizes a prerelease string into alternating numeric/non-numeric
+    /// segments so `==`, `hash(into:)`, and `<` obey the Comparable contract
+    /// independently of `Locale.current` (e.g., `beta01 == beta1 < beta2 < beta10`).
+    private enum PrereleaseToken: Hashable, Comparable {
+        case number(Int)
+        case text(String)
+
+        static func < (lhs: PrereleaseToken, rhs: PrereleaseToken) -> Bool {
+            switch (lhs, rhs) {
+            case let (.number(a), .number(b)): return a < b
+            case let (.text(a), .text(b)): return a < b
+            case (.number, .text): return true
+            case (.text, .number): return false
+            }
+        }
+    }
+
+    private var prereleaseTokens: [PrereleaseToken]? {
+        guard let prerelease else { return nil }
+        var tokens: [PrereleaseToken] = []
+        var index = prerelease.startIndex
+        while index < prerelease.endIndex {
+            let isDigit = prerelease[index].isNumber
+            var end = prerelease.index(after: index)
+            while end < prerelease.endIndex && prerelease[end].isNumber == isDigit {
+                end = prerelease.index(after: end)
+            }
+            let slice = prerelease[index..<end]
+            if isDigit, let value = Int(slice) {
+                tokens.append(.number(value))
+            } else {
+                tokens.append(.text(String(slice)))
+            }
+            index = end
+        }
+        return tokens
+    }
+
     public static func == (lhs: SnoopyVersion, rhs: SnoopyVersion) -> Bool {
-        lhs.significantNumbers == rhs.significantNumbers && lhs.prerelease == rhs.prerelease
+        lhs.significantNumbers == rhs.significantNumbers && lhs.prereleaseTokens == rhs.prereleaseTokens
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(Array(significantNumbers))
-        hasher.combine(prerelease)
+        hasher.combine(prereleaseTokens)
     }
 
     public static func < (lhs: SnoopyVersion, rhs: SnoopyVersion) -> Bool {
@@ -44,10 +91,12 @@ public struct SnoopyVersion: Comparable, Hashable, Sendable, CustomStringConvert
             let right = index < rhs.numbers.count ? rhs.numbers[index] : 0
             if left != right { return left < right }
         }
-        switch (lhs.prerelease, rhs.prerelease) {
+        switch (lhs.prereleaseTokens, rhs.prereleaseTokens) {
         case (nil, _): return false
         case (_?, nil): return true
-        case let (left?, right?): return left.compare(right, options: .numeric) == .orderedAscending
+        case let (left?, right?):
+            for (a, b) in zip(left, right) where a != b { return a < b }
+            return left.count < right.count
         }
     }
 }
@@ -202,7 +251,14 @@ public enum SnoopyUpdate {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        while true {
+            let done = try autoreleasepool { () -> Bool in
+                guard let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty else { return true }
+                hasher.update(data: chunk)
+                return false
+            }
+            if done { break }
+        }
         let actual = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         return actual == expected
     }

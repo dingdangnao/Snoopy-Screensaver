@@ -17,9 +17,27 @@ public enum IndexStoreError: Error, LocalizedError {
 }
 
 public struct AssetStore: Sendable {
+    private struct MonthDayRange: Sendable {
+        let lower: Int
+        let upper: Int
+        /// Same month and day a year or more apart: active all year.
+        let wholeYear: Bool
+
+        func contains(_ monthDay: Int) -> Bool {
+            // The same month and day at both ends: a whole year, or nothing
+            // when the dates themselves are the same.
+            if lower == upper { return wholeYear }
+            return lower < upper ? (monthDay >= lower && monthDay < upper) : (monthDay >= lower || monthDay < upper)
+        }
+    }
+
     public let indexURL: URL
     public let assetsRoot: URL
     public let index: AssetIndex
+    internal let resolvedAssetsRoot: URL
+    private let cachedPlayableAssets: [AssetRecord]
+    private let cachedActiveScenes: [AssetRecord]
+    private let bundleDateRanges: [String: MonthDayRange]
 
     public init(indexURL: URL, assetsRootOverride: URL? = nil) throws {
         guard FileManager.default.fileExists(atPath: indexURL.path) else { throw IndexStoreError.missingIndex(indexURL) }
@@ -46,7 +64,29 @@ public struct AssetStore: Sendable {
         } else {
             self.assetsRoot = indexURL.deletingLastPathComponent().appendingPathComponent("assets", isDirectory: true)
         }
-        self.index = Self.installedGeneration(of: decoded, assetsRoot: self.assetsRoot)
+        self.resolvedAssetsRoot = self.assetsRoot.standardizedFileURL.resolvingSymlinksInPath()
+        let filteredIndex = Self.installedGeneration(of: decoded, assetsRoot: self.assetsRoot)
+        self.index = filteredIndex
+        let playable = filteredIndex.assets.filter { asset in
+            guard asset.integrity?.valid != false, !asset.isAudioOnly else { return false }
+            if let media = asset.media, !media.isEmpty { return true }
+            return asset.sprites.contains { sprite in
+                if let media = sprite.media, !media.isEmpty { return true }
+                return !(sprite.mediaFiles ?? []).isEmpty
+            }
+        }
+        self.cachedPlayableAssets = playable
+        self.cachedActiveScenes = playable.filter { $0.kind == "activeScene" }
+        var ranges: [String: MonthDayRange] = [:]
+        for bundle in filteredIndex.bundles ?? [] {
+            guard ranges[bundle.name] == nil,
+                  let range = bundle.activeDateRange,
+                  let start = range.startDate.flatMap(Self.parseMonthDay),
+                  let end = range.endDate.flatMap(Self.parseMonthDay) else { continue }
+            ranges[bundle.name] = MonthDayRange(lower: start, upper: end,
+                                                wholeYear: range.startDate != range.endDate)
+        }
+        self.bundleDateRanges = ranges
     }
 
     /// One index describes every known bundle of both asset generations. A
@@ -57,7 +97,8 @@ public struct AssetStore: Sendable {
     static func installedGeneration(of index: AssetIndex, assetsRoot: URL) -> AssetIndex {
         var installedBundles: [String: Bool] = [:]
         let installed = index.assets.filter { asset in
-            guard let bundle = asset.bundle, !bundle.isEmpty, !bundle.contains("/") else { return true }
+            guard let bundle = asset.bundle, !bundle.isEmpty else { return true }
+            if bundle.contains("/") || bundle == "." || bundle == ".." || bundle.contains("\0") { return false }
             if let known = installedBundles[bundle] { return known }
             var isDirectory: ObjCBool = false
             let exists = FileManager.default.fileExists(
@@ -79,72 +120,64 @@ public struct AssetStore: Sendable {
     }
 
     public func url(for asset: AssetRecord) throws -> URL {
-        try Self.containedURL(asset.assetPath, in: assetsRoot)
+        try Self.containedURL(asset.assetPath, inResolvedRoot: resolvedAssetsRoot)
     }
 
     /// Resolve both lexical traversal and symlinks before allowing an indexed
     /// path. Asset packs can be unpacked by the user, outside the signed bundle.
     public static func containedURL(_ relative: String, in root: URL) throws -> URL {
+        let resolvedRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+        return try containedURL(relative, inResolvedRoot: resolvedRoot)
+    }
+
+    internal static func containedURL(_ relative: String, inResolvedRoot resolvedRoot: URL) throws -> URL {
         let components = relative.split(separator: "/", omittingEmptySubsequences: false)
         guard !relative.isEmpty, !relative.hasPrefix("/"), !relative.contains("\0"),
               !components.contains(".."), !components.contains("."), !components.contains("") else {
             throw IndexStoreError.invalidAssetPath(relative)
         }
-        let resolvedRoot = root.standardizedFileURL.resolvingSymlinksInPath()
-        let candidate = root.appendingPathComponent(relative).standardizedFileURL.resolvingSymlinksInPath()
-        guard candidate.path.hasPrefix(resolvedRoot.path + "/") else {
+        let candidate = resolvedRoot.appendingPathComponent(relative).standardizedFileURL.resolvingSymlinksInPath()
+        let prefix = resolvedRoot.path.hasSuffix("/") ? resolvedRoot.path : resolvedRoot.path + "/"
+        guard candidate.path.hasPrefix(prefix) else {
             throw IndexStoreError.invalidAssetPath(relative)
         }
         return candidate
     }
 
     public func playableAssets() -> [AssetRecord] {
-        index.assets.filter { asset in
-            guard asset.integrity?.valid != false, !asset.isAudioOnly else { return false }
-            if let media = asset.media, !media.isEmpty { return true }
-            return asset.sprites.contains { sprite in
-                if let media = sprite.media, !media.isEmpty { return true }
-                return !(sprite.mediaFiles ?? []).isEmpty
-            }
-        }
+        cachedPlayableAssets
     }
 
     public func activeScenes() -> [AssetRecord] {
-        playableAssets().filter { $0.kind == "activeScene" }
+        cachedActiveScenes
     }
 
     public func eligible(_ assets: [AssetRecord], on date: Date, calendar: Calendar = .current) -> [AssetRecord] {
-        let byName = Dictionary((index.bundles ?? []).map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        return assets.filter { asset in
-            guard let name = asset.bundle, let bundle = byName[name], let range = bundle.activeDateRange else { return true }
-            return Self.contains(date, range: range, calendar: calendar)
-        }
-    }
-
-    private static func contains(_ date: Date, range: DateRange, calendar: Calendar) -> Bool {
+        guard !bundleDateRanges.isEmpty else { return assets }
         var calendar = calendar
         if calendar.identifier != .gregorian {
             let timeZone = calendar.timeZone
             calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = timeZone
         }
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = "yyyy-MM-dd"
-        guard let startText = range.startDate, let endText = range.endDate,
-              let start = formatter.date(from: startText), let end = formatter.date(from: endText) else { return true }
-
-        // Apple refreshes dated bundles each year. For an offline historical
-        // index, repeat the same month/day window so seasonal scenes remain
-        // useful instead of expiring permanently.
         let now = calendar.dateComponents([.month, .day], from: date)
-        let startMD = calendar.dateComponents([.month, .day], from: start)
-        let endMD = calendar.dateComponents([.month, .day], from: end)
-        let value = (now.month ?? 1) * 100 + (now.day ?? 1)
-        let lower = (startMD.month ?? 1) * 100 + (startMD.day ?? 1)
-        let upper = (endMD.month ?? 1) * 100 + (endMD.day ?? 1)
-        return lower < upper ? (value >= lower && value < upper) : (value >= lower || value < upper)
+        let monthDay = (now.month ?? 1) * 100 + (now.day ?? 1)
+        return assets.filter { asset in
+            guard let name = asset.bundle, let range = bundleDateRanges[name] else { return true }
+            return range.contains(monthDay)
+        }
+    }
+
+    /// Parses `"yyyy-MM-dd"` directly into `month * 100 + day` without
+    /// constructing a `DateFormatter` or local-midnight `Date` (which can fail
+    /// on DST spring-forward days in timezones that shift at 00:00).
+    private static func parseMonthDay(_ text: String) -> Int? {
+        let parts = text.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3,
+              parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              let year = Int(parts[0]), year > 0,
+              let month = Int(parts[1]), (1...12).contains(month),
+              let day = Int(parts[2]), (1...31).contains(day) else { return nil }
+        return month * 100 + day
     }
 }

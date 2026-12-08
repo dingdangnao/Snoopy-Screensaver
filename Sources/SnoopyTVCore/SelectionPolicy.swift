@@ -17,15 +17,18 @@ public struct SelectionPolicy: Sendable {
         pool: String
     ) -> [WeightedAsset] {
         let scorer = RelevancyScorer()
+        let lookup = RelevancyScorer.ContextLookup(context)
         let uniqueAssets = assets.reduce(into: [String: AssetRecord]()) { result, asset in
             result[asset.id] = asset
         }
         var candidates = uniqueAssets.values.compactMap { asset -> (AssetRecord, Int)? in
-            guard let relevance = scorer.relevanceScore(asset, context: context) else { return nil }
+            guard let relevance = scorer.relevanceScore(asset, lookup: lookup) else { return nil }
             return (asset, relevanceWeight(for: relevance))
         }
         if candidates.isEmpty {
-            candidates = uniqueAssets.values.filter { !$0.hasConditions }.map { ($0, 1) }
+            candidates = uniqueAssets.values
+                .filter { $0.integrity?.valid != false && !$0.hasConditions }
+                .map { ($0, 1) }
         }
         let minimumPlayCount = candidates.map {
             memory.playCount(for: $0.0.id, in: pool)
@@ -231,13 +234,17 @@ public enum Frecency {
     ) -> Double {
         guard category.groupRecencyEnabled else { return 1 }
         for tag in tags {
-            if let seen = memory.groupSeen[groupKey(tag, category: category)],
-               now.timeIntervalSince(seen) < parameters.groupRecencyInterval {
-                return parameters.deboost
+            if let seen = memory.groupSeen[groupKey(tag, category: category)] {
+                let age = now.timeIntervalSince(seen)
+                if age >= -60, age < parameters.groupRecencyInterval {
+                    return parameters.deboost
+                }
             }
-            if let seen = memory.groupSeen[groupKey(tag, category: nil)],
-               now.timeIntervalSince(seen) < parameters.globalGroupRecencyInterval {
-                return parameters.deboost
+            if let seen = memory.groupSeen[groupKey(tag, category: nil)] {
+                let age = now.timeIntervalSince(seen)
+                if age >= -60, age < parameters.globalGroupRecencyInterval {
+                    return parameters.deboost
+                }
             }
         }
         return 1
@@ -265,20 +272,29 @@ public enum RelevancyEngine {
         _ asset: AssetRecord, pool: String, context: SelectionContext, memory: SelectionMemory,
         yesterdaysWeather: Set<String>?
     ) -> Double? {
+        score(asset, pool: pool, lookup: RelevancyScorer.ContextLookup(context),
+              memory: memory, yesterdaysWeather: yesterdaysWeather)
+    }
+
+    private static func score(
+        _ asset: AssetRecord, pool: String, lookup: RelevancyScorer.ContextLookup,
+        memory: SelectionMemory, yesterdaysWeather: Set<String>?
+    ) -> Double? {
+        let context = lookup.context
+        let scorer = RelevancyScorer()
         guard let category = RelevancyCategory(asset: asset) else {
-            return RelevancyScorer().relevanceScore(asset, context: context).map { _ in
+            return scorer.relevanceScore(asset, lookup: lookup).map { _ in
                 Frecency.factor(for: asset.id, in: pool, memory: memory, now: context.date)
             }
         }
-        let scorer = RelevancyScorer()
-        guard let boost = scorer.boost(
-            asset, category: category, context: context, yesterdaysWeather: yesterdaysWeather
+        guard let evaluation = scorer.evaluate(
+            asset, category: category, lookup: lookup, yesterdaysWeather: yesterdaysWeather
         ) else { return nil }
-        let parameters = Self.parameters(for: category, calendarTags: scorer.calendarTags(asset))
-        return boost.factor
+        let parameters = Self.parameters(for: category, calendarTags: evaluation.calendarTags)
+        return evaluation.boost.factor
             * Frecency.factor(for: asset.id, in: pool, memory: memory, now: context.date, parameters: parameters)
             * Frecency.groupFactor(
-                tags: scorer.groupTags(asset), category: category, memory: memory,
+                tags: evaluation.groupTags, category: category, memory: memory,
                 now: context.date, parameters: parameters
             )
     }
@@ -290,12 +306,16 @@ public enum RelevancyEngine {
     ) -> AssetRecord? {
         var seen = Set<String>()
         let unique = assets.filter { seen.insert($0.id).inserted }.sorted { $0.id < $1.id }
+        let lookup = RelevancyScorer.ContextLookup(context)
         let scored = unique.compactMap { asset in
-            score(asset, pool: pool, context: context, memory: memory, yesterdaysWeather: yesterdaysWeather)
+            score(asset, pool: pool, lookup: lookup, memory: memory, yesterdaysWeather: yesterdaysWeather)
                 .map { (asset: asset, score: $0) }
         }
         guard !scored.isEmpty else {
-            let generic = unique.filter { !$0.hasConditions }
+            // When minimumScore > 0 (character animations), an empty eligible
+            // set means stay in base pose rather than reviving an excluded item.
+            guard minimumScore <= 0 else { return nil }
+            let generic = unique.filter { $0.integrity?.valid != false && !$0.hasConditions }
             return generic.isEmpty ? nil : generic[index(randomIndex(generic.count), count: generic.count)]
         }
         let best = scored.map(\.score).max() ?? 0
@@ -416,11 +436,15 @@ public enum StillScenePlanner {
     public static let interval: TimeInterval = 300
 
     public static func slot(at date: Date, interval: TimeInterval = interval) -> Int64 {
-        Int64((date.timeIntervalSince1970 / interval).rounded(.down))
+        let safeInterval = interval.isFinite && interval > 0 ? interval : Self.interval
+        let raw = (date.timeIntervalSince1970 / safeInterval).rounded(.down)
+        guard raw.isFinite else { return 0 }
+        return Int64(clamping: Int64(max(Double(Int64.min), min(Double(Int64.max / 2), raw))))
     }
 
     public static func start(of slot: Int64, interval: TimeInterval = interval) -> Date {
-        Date(timeIntervalSince1970: TimeInterval(slot) * interval)
+        let safeInterval = interval.isFinite && interval > 0 ? interval : Self.interval
+        return Date(timeIntervalSince1970: TimeInterval(slot) * safeInterval)
     }
 
     /// The slot boundary at which the still scene next changes. Entering
@@ -429,8 +453,13 @@ public enum StillScenePlanner {
     /// Displays that enter together still change together.
     public static func nextChange(after date: Date, interval: TimeInterval = interval,
                                   minimumDelay: TimeInterval = 0) -> Date {
-        var next = start(of: slot(at: date, interval: interval) + 1, interval: interval)
-        while next.timeIntervalSince(date) < minimumDelay { next = next.addingTimeInterval(interval) }
+        let safeInterval = interval.isFinite && interval > 0 ? interval : Self.interval
+        let safeDelay = minimumDelay.isFinite ? max(0, minimumDelay) : safeInterval
+        var next = start(of: slot(at: date, interval: safeInterval) + 1, interval: safeInterval)
+        if next.timeIntervalSince(date) < safeDelay {
+            let needed = ceil((safeDelay - next.timeIntervalSince(date)) / safeInterval)
+            next = next.addingTimeInterval(max(0, needed) * safeInterval)
+        }
         return next
     }
 

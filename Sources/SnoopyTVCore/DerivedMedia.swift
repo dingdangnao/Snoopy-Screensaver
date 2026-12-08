@@ -46,8 +46,17 @@ public struct DerivedMediaProxy: Codable, Sendable, Equatable {
 }
 
 public struct DerivedMediaStore: Sendable {
+    private struct ProxyKey: Hashable, Sendable {
+        let assetID: String
+        let baseName: String
+    }
+
     public let root: URL
     public let index: DerivedMediaIndex
+    private let resolvedRootPath: String
+    private let resolvedRootPrefix: String
+    private let proxiesByKey: [ProxyKey: DerivedMediaProxy]
+    private let proxiesByRelativePath: [String: DerivedMediaProxy]
 
     public init?(root: URL) {
         let indexURL = root.appendingPathComponent("derived-media-index.json")
@@ -56,20 +65,37 @@ public struct DerivedMediaStore: Sendable {
               decoded.schemaVersion == 1 else { return nil }
         self.root = root
         self.index = decoded
+        let resolved = root.standardizedFileURL.resolvingSymlinksInPath().path
+        self.resolvedRootPath = resolved
+        self.resolvedRootPrefix = resolved.hasSuffix("/") ? resolved : resolved + "/"
+        var byKey: [ProxyKey: DerivedMediaProxy] = [:]
+        var byPath: [String: DerivedMediaProxy] = [:]
+        byKey.reserveCapacity(decoded.proxies.count)
+        byPath.reserveCapacity(decoded.proxies.count)
+        for proxy in decoded.proxies {
+            let key = ProxyKey(assetID: proxy.assetID, baseName: proxy.baseName)
+            if byKey[key] == nil { byKey[key] = proxy }
+            if byPath[proxy.relativePath] == nil { byPath[proxy.relativePath] = proxy }
+        }
+        self.proxiesByKey = byKey
+        self.proxiesByRelativePath = byPath
     }
 
     public func url(assetID: String, baseName: String) -> URL? {
-        guard let proxy = index.proxy(assetID: assetID, baseName: baseName),
-              !proxy.relativePath.contains(".."), !proxy.relativePath.hasPrefix("/") else { return nil }
+        guard let proxy = proxiesByKey[ProxyKey(assetID: assetID, baseName: baseName)],
+              !proxy.relativePath.isEmpty, !proxy.relativePath.hasPrefix("/") else { return nil }
+        let components = proxy.relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        guard !components.contains("..") else { return nil }
         let url = root.appendingPathComponent(proxy.relativePath)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard resolved.hasPrefix(resolvedRootPrefix) else { return nil }
+        return FileManager.default.fileExists(atPath: resolved) ? url : nil
     }
 
     public func proxy(for url: URL) -> DerivedMediaProxy? {
-        let rootPath = root.standardizedFileURL.path
-        let path = url.standardizedFileURL.path
-        guard path.hasPrefix(rootPath + "/") else { return nil }
-        let relativePath = String(path.dropFirst(rootPath.count + 1))
-        return index.proxies.first { $0.relativePath == relativePath }
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard path.hasPrefix(resolvedRootPrefix) else { return nil }
+        let relativePath = String(path.dropFirst(resolvedRootPrefix.count))
+        return proxiesByRelativePath[relativePath]
     }
 }

@@ -84,7 +84,8 @@ public enum SnoopyWeatherStatus {
     public static func reportsProblem(_ status: SnoopyLocalizedMessage) -> Bool {
         let text = status.source
         return !text.hasPrefix(updated.key)
-            && ![notUpdated, off, updating, locatingAndUpdating].contains { $0.key == text }
+            && ![notUpdated, off, updating, locatingAndUpdating,
+                 cancelled, locationUpdated, usingCachedLocation].contains { $0.key == text }
             && !text.hasSuffix(SnoopyLocalizedMessage.statusSeparator + inProgress.key)
     }
 
@@ -176,9 +177,10 @@ public struct SnoopyWeatherClient: Sendable {
         var seen = Set<String>()
         let name = [place["name"], place["admin1"], place["country"]].compactMap { $0 as? String }
             .filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: " · ")
+        let storedLanguage = language == SnoopyLocalization.placeSearchLanguage ? SnoopyLocalization.language : language
         return SnoopyWeatherLocation(name: name.isEmpty ? city : name, latitude: lat, longitude: lon,
                                      timeZoneIdentifier: place["timezone"] as? String, obtainedAt: .now, source: "manual",
-                                     language: SnoopyLocalization.language)
+                                     language: storedLanguage)
     }
     public func fetch(location: SnoopyWeatherLocation, provider: SnoopyWeatherProvider = .openMeteo,
                       apiKey: String = "", host: String = "", refreshHours: Int = 1, configurationIdentifier: String? = nil) async throws -> SnoopyWeatherSnapshot {
@@ -223,7 +225,9 @@ public struct SnoopyWeatherClient: Sendable {
         let raw = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard let components = URLComponents(string: raw.contains("://") ? raw : "https://" + raw),
               components.scheme == "https", let host = components.host,
-              host.hasSuffix(".qweatherapi.com"), components.user == nil, components.password == nil,
+              host.hasSuffix(".qweatherapi.com"),
+              host.count > ".qweatherapi.com".count, !host.hasPrefix("."),
+              components.user == nil, components.password == nil,
               components.port == nil, components.query == nil, components.fragment == nil,
               components.path.isEmpty || components.path == "/" else { throw SnoopyWeatherError.invalidHost }
         return host
@@ -246,7 +250,8 @@ public struct SnoopyWeatherClient: Sendable {
                 let retry = http.value(forHTTPHeaderField: "Retry-After")
                 let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
                 formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-                let delay = retry.flatMap(Double.init) ?? retry.flatMap { formatter.date(from: $0)?.timeIntervalSinceNow }
+                let rawDelay = retry.flatMap(Double.init) ?? retry.flatMap { formatter.date(from: $0)?.timeIntervalSinceNow }
+                let delay = rawDelay.flatMap { $0.isFinite ? min(24 * 3600, max(0, $0)) : nil }
                 throw SnoopyWeatherError.rateLimited(retryAfter: delay)
             }
             guard (200..<300).contains(http.statusCode) else {
@@ -315,8 +320,9 @@ public struct SnoopyWeatherClient: Sendable {
         var periods: [SnoopyWeatherForecast] = []
         var zone = TimeZone(identifier: location.timeZoneIdentifier ?? "") ?? .current
         if let name = root["timezone"] as? String, let value = TimeZone(identifier: name) { zone = value }
-        if let offset = number(root["timezone"]), let value = TimeZone(secondsFromGMT: Int(offset)) { zone = value }
+        if let offset = integer(root["timezone"]), let value = TimeZone(secondsFromGMT: offset) { zone = value }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = zone
+        let dateParser = WeatherDateParser(timeZone: zone)
         var dayStart = calendar.startOfDay(for: now)
         var dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)!
         func append(_ start: Date?, _ end: Date?, _ values: [String]) {
@@ -325,22 +331,24 @@ public struct SnoopyWeatherClient: Sendable {
         }
         switch provider {
         case .openMeteo:
-            guard let c = root["current"] as? [String: Any], let code = number(c["weather_code"]) else { throw SnoopyWeatherError.invalidResponse }
-            observed = date(c["time"], timeZone: zone) ?? now
-            conditions = SnoopyWeatherConditionMapper.conditions(wmoCode: Int(code), windSpeed: number(c["wind_speed_10m"]) ?? 0, isDay: number(c["is_day"]) != 0)
+            guard let c = root["current"] as? [String: Any], let code = integer(c["weather_code"]) else { throw SnoopyWeatherError.invalidResponse }
+            observed = dateParser.parse(c["time"]) ?? now
+            conditions = SnoopyWeatherConditionMapper.conditions(wmoCode: code, windSpeed: number(c["wind_speed_10m"]) ?? 0, isDay: number(c["is_day"]) != 0)
             let d = root["daily"] as? [String: Any] ?? [:]
-            sunrise = date((d["sunrise"] as? [String])?.first, timeZone: zone)
-            sunset = date((d["sunset"] as? [String])?.first, timeZone: zone)
+            sunrise = dateParser.parse((d["sunrise"] as? [Any])?.first)
+            sunset = dateParser.parse((d["sunset"] as? [Any])?.first)
             let h = root["hourly"] as? [String: Any] ?? [:]
-            let times = h["time"] as? [String] ?? []
-            let codes = h["weather_code"] as? [Int] ?? []
-            let winds = h["wind_speed_10m"] as? [Double] ?? []
-            let days = h["is_day"] as? [Int] ?? []
+            let times = h["time"] as? [Any] ?? []
+            let codes = h["weather_code"] as? [Any] ?? []
+            let winds = h["wind_speed_10m"] as? [Any] ?? []
+            let days = h["is_day"] as? [Any] ?? []
             for i in 0..<min(times.count, codes.count) {
-                guard let start = date(times[i], timeZone: zone) else { continue }
-                append(start, start.addingTimeInterval(3600), SnoopyWeatherConditionMapper.conditions(wmoCode: codes[i], windSpeed: i < winds.count ? winds[i] : 0, isDay: i < days.count ? days[i] != 0 : true))
+                guard let start = dateParser.parse(times[i]), let hourCode = integer(codes[i]) else { continue }
+                let wind = i < winds.count ? (number(winds[i]) ?? 0) : 0
+                let isDay = i < days.count ? (number(days[i]).map { $0 != 0 } ?? true) : true
+                append(start, start.addingTimeInterval(3600), SnoopyWeatherConditionMapper.conditions(wmoCode: hourCode, windSpeed: wind, isDay: isDay))
             }
-            if periods.isEmpty, let code = (d["weather_code"] as? [Int])?.first {
+            if periods.isEmpty, let code = integer((d["weather_code"] as? [Any])?.first) {
                 append(dayStart, dayEnd, SnoopyWeatherConditionMapper.conditions(wmoCode: code, isDay: false))
             }
         case .caiyun:
@@ -352,15 +360,20 @@ public struct SnoopyWeatherClient: Sendable {
             let d = result["daily"] as? [String: Any] ?? [:]
             let astro = (d["astro"] as? [[String: Any]])?.first ?? [:]
             let calendarDate = String((astro["date"] as? String ?? "").prefix(10))
-            if let time = (astro["sunrise"] as? [String: Any])?["time"] as? String { sunrise = date(calendarDate + "T" + time, timeZone: zone) }
-            if let time = (astro["sunset"] as? [String: Any])?["time"] as? String { sunset = date(calendarDate + "T" + time, timeZone: zone) }
-            let sky = (d["skycon"] as? [[String: Any]])?.first ?? [:]
-            if let forecastDate = date(sky["date"], timeZone: zone), calendar.isDate(forecastDate, inSameDayAs: now), let value = sky["value"] as? String {
+            if let time = (astro["sunrise"] as? [String: Any])?["time"] as? String { sunrise = dateParser.parse(calendarDate + "T" + time) }
+            if let time = (astro["sunset"] as? [String: Any])?["time"] as? String { sunset = dateParser.parse(calendarDate + "T" + time) }
+            func todayEntry(_ key: String) -> [String: Any]? {
+                (d[key] as? [[String: Any]])?.first { entry in
+                    guard let entryDate = dateParser.parse(entry["date"]) else { return false }
+                    return calendar.isDate(entryDate, inSameDayAs: now)
+                }
+            }
+            if let sky = todayEntry("skycon"), let value = sky["value"] as? String {
                 append(dayStart, dayEnd, SnoopyWeatherConditionMapper.caiyun(value))
             }
-            // Use day/night forecasts where present, replacing the all-day fallback.
-            let day = ((d["skycon_08h_20h"] as? [[String: Any]])?.first)?["value"] as? String
-            let night = ((d["skycon_20h_32h"] as? [[String: Any]])?.first)?["value"] as? String
+            // Use day/night forecasts for today where present, replacing the all-day fallback.
+            let day = todayEntry("skycon_08h_20h")?["value"] as? String
+            let night = todayEntry("skycon_20h_32h")?["value"] as? String
             if let day, let night,
                let daytimeStart = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: now),
                let nighttimeStart = calendar.date(bySettingHour: 20, minute: 0, second: 0, of: now) {
@@ -374,30 +387,30 @@ public struct SnoopyWeatherClient: Sendable {
             let speed = number(((root["wind"] as? [String: Any])?["speed"] as? [String: Any])?["value"]) ?? 0
             let daily = try forecast.map(object) ?? [:]
             for d in daily["days"] as? [[String: Any]] ?? [] {
-                guard let start = date(d["forecastStartTime"], timeZone: zone), let end = date(d["forecastEndTime"], timeZone: zone), end > now, start < dayEnd else { continue }
+                guard let start = dateParser.parse(d["forecastStartTime"]), let end = dateParser.parse(d["forecastEndTime"]), end > now, start < dayEnd else { continue }
                 let astro = d["astro"] as? [String: Any] ?? [:]
-                sunrise = date(astro["sunrise"], timeZone: zone); sunset = date(astro["sunset"], timeZone: zone)
+                sunrise = dateParser.parse(astro["sunrise"]); sunset = dateParser.parse(astro["sunset"])
                 for name in ["daytime", "nighttime"] {
                     guard let p = d[name] as? [String: Any], let c = Int((p["condition"] as? [String: Any])?["code"] as? String ?? "") else { continue }
                     let wind = number(((p["wind"] as? [String: Any])?["speed"] as? [String: Any])?["value"]) ?? 0
-                    append(date(p["forecastStartTime"], timeZone: zone), date(p["forecastEndTime"], timeZone: zone), SnoopyWeatherConditionMapper.qweather(c, windMetersPerSecond: wind, isDay: name == "daytime"))
+                    append(dateParser.parse(p["forecastStartTime"]), dateParser.parse(p["forecastEndTime"]), SnoopyWeatherConditionMapper.qweather(c, windMetersPerSecond: wind, isDay: name == "daytime"))
                 }
             }
             conditions = SnoopyWeatherConditionMapper.qweather(code, windMetersPerSecond: speed, isDay: (sunrise.map { now >= $0 } ?? true) && (sunset.map { now < $0 } ?? true))
         case .openWeather:
-            guard let weather = (root["weather"] as? [[String: Any]])?.first, let code = number(weather["id"]) else { throw SnoopyWeatherError.invalidResponse }
+            guard let weather = (root["weather"] as? [[String: Any]])?.first, let code = integer(weather["id"]) else { throw SnoopyWeatherError.invalidResponse }
             observed = number(root["dt"]).map(Date.init(timeIntervalSince1970:)) ?? now
             let sys = root["sys"] as? [String: Any] ?? [:]
             sunrise = number(sys["sunrise"]).map(Date.init(timeIntervalSince1970:)); sunset = number(sys["sunset"]).map(Date.init(timeIntervalSince1970:))
-            conditions = SnoopyWeatherConditionMapper.openWeather(Int(code), windMetersPerSecond: number((root["wind"] as? [String: Any])?["speed"]) ?? 0, isDay: !(weather["icon"] as? String ?? "d").hasSuffix("n"))
+            conditions = SnoopyWeatherConditionMapper.openWeather(code, windMetersPerSecond: number((root["wind"] as? [String: Any])?["speed"]) ?? 0, isDay: !(weather["icon"] as? String ?? "d").hasSuffix("n"))
             let daily = try forecast.map(object) ?? [:]
-            if let offset = number((daily["city"] as? [String: Any])?["timezone"]), let tz = TimeZone(secondsFromGMT: Int(offset)) {
+            if let offset = integer((daily["city"] as? [String: Any])?["timezone"]), let tz = TimeZone(secondsFromGMT: offset) {
                 calendar.timeZone = tz; dayStart = calendar.startOfDay(for: now); dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)!
             }
             for entry in daily["list"] as? [[String: Any]] ?? [] {
-                guard let stamp = number(entry["dt"]), let w = (entry["weather"] as? [[String: Any]])?.first, let c = number(w["id"]) else { continue }
+                guard let stamp = number(entry["dt"]), let w = (entry["weather"] as? [[String: Any]])?.first, let c = integer(w["id"]) else { continue }
                 let start = Date(timeIntervalSince1970: stamp)
-                append(start, start.addingTimeInterval(3 * 3600), SnoopyWeatherConditionMapper.openWeather(Int(c), windMetersPerSecond: number((entry["wind"] as? [String: Any])?["speed"]) ?? 0, isDay: !(w["icon"] as? String ?? "d").hasSuffix("n")))
+                append(start, start.addingTimeInterval(3 * 3600), SnoopyWeatherConditionMapper.openWeather(c, windMetersPerSecond: number((entry["wind"] as? [String: Any])?["speed"]) ?? 0, isDay: !(w["icon"] as? String ?? "d").hasSuffix("n")))
             }
         }
         guard !conditions.isEmpty else { throw SnoopyWeatherError.invalidResponse }
@@ -414,21 +427,55 @@ private func object(_ data: Data) throws -> [String: Any] {
     return value
 }
 private func number(_ value: Any?) -> Double? {
-    if let value = value as? NSNumber { return value.doubleValue }
-    if let value = value as? String { return Double(value) }
-    return nil
-}
-private func date(_ value: Any?, timeZone: TimeZone) -> Date? {
-    guard let text = value as? String else { return nil }
-    let iso = ISO8601DateFormatter()
-    if let result = iso.date(from: text) { return result }
-    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let result = iso.date(from: text) { return result }
-    let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.calendar = Calendar(identifier: .gregorian); formatter.timeZone = timeZone
-    for format in ["yyyy-MM-dd'T'HH:mmXXXXX", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd"] {
-        formatter.dateFormat = format
-        if let result = formatter.date(from: text) { return result }
+    if let value = value as? NSNumber {
+        // Reject JSON booleans (`__NSCFBoolean`), which bridge to NSNumber.
+        if CFGetTypeID(value) == CFBooleanGetTypeID() { return nil }
+        let double = value.doubleValue
+        return double.isFinite ? double : nil
+    }
+    if let value = value as? String, let double = Double(value), double.isFinite {
+        return double
     }
     return nil
+}
+
+private func integer(_ value: Any?) -> Int? {
+    guard let double = number(value),
+          double >= Double(Int.min), double < Double(Int.max) else { return nil }
+    return Int(double)
+}
+
+/// Reuses `ISO8601DateFormatter` and `DateFormatter` instances across all
+/// timestamps in a single weather payload instead of reallocating them per entry.
+private final class WeatherDateParser {
+    private let iso = ISO8601DateFormatter()
+    private let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private let formatters: [DateFormatter]
+
+    init(timeZone: TimeZone) {
+        let locale = Locale(identifier: "en_US_POSIX")
+        let calendar = Calendar(identifier: .gregorian)
+        self.formatters = ["yyyy-MM-dd'T'HH:mmXXXXX", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd"].map {
+            let f = DateFormatter()
+            f.locale = locale
+            f.calendar = calendar
+            f.timeZone = timeZone
+            f.dateFormat = $0
+            return f
+        }
+    }
+
+    func parse(_ value: Any?) -> Date? {
+        guard let text = value as? String, !text.isEmpty else { return nil }
+        if let result = iso.date(from: text) { return result }
+        if let result = isoFractional.date(from: text) { return result }
+        for formatter in formatters {
+            if let result = formatter.date(from: text) { return result }
+        }
+        return nil
+    }
 }

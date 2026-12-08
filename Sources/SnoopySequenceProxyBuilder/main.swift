@@ -13,27 +13,57 @@ private struct Arguments {
     let indexURL: URL
     let outputURL: URL
     let onlyAssetID: String?
+    let jobs: Int
 
     init() throws {
+        let usage = "usage: SnoopySequenceProxyBuilder --index asset-index.json --output DIR [--asset ID] [--jobs N]"
         let values = Array(CommandLine.arguments.dropFirst())
-        guard let indexPosition = values.firstIndex(of: "--index"), indexPosition + 1 < values.count,
-              let outputPosition = values.firstIndex(of: "--output"), outputPosition + 1 < values.count else {
-            throw NSError(domain: "SnoopyProxyBuilder", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "usage: SnoopySequenceProxyBuilder --index asset-index.json --output DIR [--asset ID]"])
+        var indexPath: String?
+        var outputPath: String?
+        var onlyAssetID: String?
+        var jobs = 2
+        var i = 0
+        while i < values.count {
+            let flag = values[i]
+            guard i + 1 < values.count else {
+                throw NSError(domain: "SnoopyProxyBuilder", code: 2, userInfo: [NSLocalizedDescriptionKey: usage])
+            }
+            let value = values[i + 1]
+            switch flag {
+            case "--index": indexPath = value
+            case "--output": outputPath = value
+            case "--asset": onlyAssetID = value
+            case "--jobs":
+                guard let parsed = Int(value), parsed >= 1 else {
+                    throw NSError(domain: "SnoopyProxyBuilder", code: 2, userInfo: [NSLocalizedDescriptionKey: usage])
+                }
+                jobs = min(parsed, 8)
+            default:
+                throw NSError(domain: "SnoopyProxyBuilder", code: 2, userInfo: [NSLocalizedDescriptionKey: usage])
+            }
+            i += 2
         }
-        indexURL = URL(fileURLWithPath: values[indexPosition + 1]).standardizedFileURL
-        outputURL = URL(fileURLWithPath: values[outputPosition + 1]).standardizedFileURL
-        if let position = values.firstIndex(of: "--asset"), position + 1 < values.count {
-            onlyAssetID = values[position + 1]
-        } else {
-            onlyAssetID = nil
+        guard let indexPath, let outputPath else {
+            throw NSError(domain: "SnoopyProxyBuilder", code: 2, userInfo: [NSLocalizedDescriptionKey: usage])
         }
+        self.indexURL = URL(fileURLWithPath: indexPath).standardizedFileURL
+        self.outputURL = URL(fileURLWithPath: outputPath).standardizedFileURL
+        self.onlyAssetID = onlyAssetID
+        self.jobs = jobs
     }
 }
 
-private func naturalNumber(_ name: String) -> Int {
-    let stem = URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent
-    return Int(String(stem.reversed().prefix(while: { $0.isNumber }).reversed())) ?? 0
+/// Matches strictly `<baseName>_<ASCII digits>.heic` so sibling sequences sharing
+/// a prefix (e.g. `Mask_0001.heic` vs `Mask_Alt_0001.heic`) never interleave.
+private func frameNumber(for fileName: String, baseName: String) -> Int? {
+    let url = URL(fileURLWithPath: fileName)
+    guard url.pathExtension.lowercased() == "heic" else { return nil }
+    let stem = url.deletingPathExtension().lastPathComponent
+    let prefix = baseName + "_"
+    guard stem.hasPrefix(prefix) else { return nil }
+    let digits = stem.dropFirst(prefix.count)
+    guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+    return Int(digits)
 }
 
 private func digest(urls: [URL]) throws -> String {
@@ -43,8 +73,13 @@ private func digest(urls: [URL]) throws -> String {
         hasher.update(data: Data(url.lastPathComponent.utf8))
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty {
-            hasher.update(data: data)
+        while true {
+            let done = try autoreleasepool { () -> Bool in
+                guard let data = try handle.read(upToCount: 1_048_576), !data.isEmpty else { return true }
+                hasher.update(data: data)
+                return false
+            }
+            if done { break }
         }
     }
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
@@ -72,14 +107,21 @@ private func hasAlpha(_ image: CGImage) -> Bool {
 private func sequenceHasAlpha(_ urls: [URL], first: CGImage) -> Bool {
     if hasAlpha(first) { return true }
     return urls.dropFirst().contains { url in
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        if let flag = properties?[kCGImagePropertyHasAlpha] as? Bool { return flag }
-        return image(at: url).map(hasAlpha) ?? false
+        autoreleasepool {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            if let flag = properties?[kCGImagePropertyHasAlpha] as? Bool { return flag }
+            return image(at: url).map(hasAlpha) ?? false
+        }
     }
 }
 
-private func pixelBuffer(from image: CGImage, pool: CVPixelBufferPool) throws -> CVPixelBuffer {
+private func targetColorSpace(for image: CGImage) -> CGColorSpace {
+    if let space = image.colorSpace, space.model == .rgb { return space }
+    return CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+}
+
+private func pixelBuffer(from image: CGImage, colorSpace: CGColorSpace, pool: CVPixelBufferPool) throws -> CVPixelBuffer {
     var optional: CVPixelBuffer?
     let status = CVPixelBufferPoolCreatePixelBuffer(nil, pool, &optional)
     guard status == kCVReturnSuccess, let buffer = optional else {
@@ -92,13 +134,15 @@ private func pixelBuffer(from image: CGImage, pool: CVPixelBufferPool) throws ->
           let context = CGContext(
             data: address, width: image.width, height: image.height,
             bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: colorSpace,
             bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
           ) else {
         throw NSError(domain: "SnoopyProxyBuilder", code: 3,
                       userInfo: [NSLocalizedDescriptionKey: "unable to create BGRA context"])
     }
-    context.clear(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    // `.copy` overwrites every RGBA pixel directly without a redundant 33 MB
+    // zero-fill pass per 4K frame.
+    context.setBlendMode(.copy)
     context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     CVBufferSetAttachment(buffer, kCVImageBufferAlphaChannelModeKey,
                           kCVImageBufferAlphaChannelMode_PremultipliedAlpha, .shouldPropagate)
@@ -111,17 +155,31 @@ private func encode(urls: [URL], output: URL) throws -> (width: Int, height: Int
                       userInfo: [NSLocalizedDescriptionKey: "unable to decode \(urls[0].path)"])
     }
     let alpha = sequenceHasAlpha(urls, first: first)
-    try? FileManager.default.removeItem(at: output)
-    try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let writer = try AVAssetWriter(outputURL: output, fileType: .mov)
+    let colorSpace = targetColorSpace(for: first)
+    let isDisplayP3 = colorSpace.name == CGColorSpace.displayP3
+    let parent = output.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    // Encode into a temporary sibling file and atomically replace `output`
+    // only after `AVAssetWriter` finishes cleanly.
+    let tempOutput = parent.appendingPathComponent(".\(output.deletingPathExtension().lastPathComponent).tmp-\(UUID().uuidString).mov")
+    var committed = false
+    defer { if !committed { try? FileManager.default.removeItem(at: tempOutput) } }
+
+    let writer = try AVAssetWriter(outputURL: tempOutput, fileType: .mov)
     // Line art shows every compression artefact on a large display, so encode
     // near-transparently rather than at the encoder's default bit rate.
     var compression: [String: Any] = [AVVideoExpectedSourceFrameRateKey: fps, AVVideoQualityKey: 0.9]
     if alpha { compression[kVTCompressionPropertyKey_TargetQualityForAlpha as String] = 0.9 }
+    let colorProperties: [String: Any] = [
+        AVVideoColorPrimariesKey: isDisplayP3 ? AVVideoColorPrimaries_P3_D65 : AVVideoColorPrimaries_ITU_R_709_2,
+        AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+        AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+    ]
     let settings: [String: Any] = [
         AVVideoCodecKey: alpha ? AVVideoCodecType.hevcWithAlpha : AVVideoCodecType.hevc,
         AVVideoWidthKey: first.width,
         AVVideoHeightKey: first.height,
+        AVVideoColorPropertiesKey: colorProperties,
         AVVideoCompressionPropertiesKey: compression,
     ]
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
@@ -139,23 +197,33 @@ private func encode(urls: [URL], output: URL) throws -> (width: Int, height: Int
     writer.add(input)
     guard writer.startWriting() else { throw writer.error ?? NSError(domain: "SnoopyProxyBuilder", code: 6) }
     writer.startSession(atSourceTime: .zero)
-    guard let pool = adaptor.pixelBufferPool else {
-        throw NSError(domain: "SnoopyProxyBuilder", code: 7,
-                      userInfo: [NSLocalizedDescriptionKey: "pixel buffer pool unavailable"])
-    }
-    for (index, url) in urls.enumerated() {
-        while !input.isReadyForMoreMediaData {
-            if writer.status == .failed { throw writer.error ?? NSError(domain: "SnoopyProxyBuilder", code: 8) }
-            Thread.sleep(forTimeInterval: 0.002)
+    do {
+        guard let pool = adaptor.pixelBufferPool else {
+            throw NSError(domain: "SnoopyProxyBuilder", code: 7,
+                          userInfo: [NSLocalizedDescriptionKey: "pixel buffer pool unavailable"])
         }
-        guard let frame = index == 0 ? first : image(at: url), frame.width == first.width, frame.height == first.height else {
-            throw NSError(domain: "SnoopyProxyBuilder", code: 9,
-                          userInfo: [NSLocalizedDescriptionKey: "invalid frame geometry: \(url.lastPathComponent)"])
+        for (index, url) in urls.enumerated() {
+            while !input.isReadyForMoreMediaData {
+                if writer.status != .writing {
+                    throw writer.error ?? NSError(domain: "SnoopyProxyBuilder", code: 8)
+                }
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+            let buffer = try autoreleasepool { () -> CVPixelBuffer in
+                guard let frame = index == 0 ? first : image(at: url),
+                      frame.width == first.width, frame.height == first.height else {
+                    throw NSError(domain: "SnoopyProxyBuilder", code: 9,
+                                  userInfo: [NSLocalizedDescriptionKey: "invalid frame geometry: \(url.lastPathComponent)"])
+                }
+                return try pixelBuffer(from: frame, colorSpace: colorSpace, pool: pool)
+            }
+            guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: CMTimeScale(fps))) else {
+                throw writer.error ?? NSError(domain: "SnoopyProxyBuilder", code: 10)
+            }
         }
-        let buffer = try autoreleasepool { try pixelBuffer(from: frame, pool: pool) }
-        guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: CMTimeScale(fps))) else {
-            throw writer.error ?? NSError(domain: "SnoopyProxyBuilder", code: 10)
-        }
+    } catch {
+        writer.cancelWriting()
+        throw error
     }
     // End the session explicitly so even a one-frame sequence has an exact
     // 1/24-second duration instead of inheriting a container default rate.
@@ -165,7 +233,21 @@ private func encode(urls: [URL], output: URL) throws -> (width: Int, height: Int
     writer.finishWriting { semaphore.signal() }
     semaphore.wait()
     guard writer.status == .completed else { throw writer.error ?? NSError(domain: "SnoopyProxyBuilder", code: 11) }
+    if FileManager.default.fileExists(atPath: output.path) {
+        _ = try FileManager.default.replaceItemAt(output, withItemAt: tempOutput)
+    } else {
+        try FileManager.default.moveItem(at: tempOutput, to: output)
+    }
+    committed = true
     return (first.width, first.height, alpha)
+}
+
+private struct SpriteWorkItem {
+    let assetID: String
+    let baseName: String
+    let relativePath: String
+    let urls: [URL]
+    let output: URL
 }
 
 @main
@@ -176,7 +258,20 @@ private enum Main {
         try FileManager.default.createDirectory(at: arguments.outputURL, withIntermediateDirectories: true)
         let oldIndexURL = arguments.outputURL.appendingPathComponent("derived-media-index.json")
         let oldIndex = (try? Data(contentsOf: oldIndexURL)).flatMap { try? JSONDecoder().decode(DerivedMediaIndex.self, from: $0) }
-        var records: [DerivedMediaProxy] = []
+        if arguments.onlyAssetID != nil, let oldIndex, oldIndex.encoderVersion != encoderVersion {
+            throw NSError(
+                domain: "SnoopyProxyBuilder", code: 12,
+                userInfo: [NSLocalizedDescriptionKey: "existing derived-media-index.json uses encoder \(oldIndex.encoderVersion) (current: \(encoderVersion)); rebuild without --asset"]
+            )
+        }
+        let existingByKey: [String: DerivedMediaProxy]
+        if oldIndex?.encoderVersion == encoderVersion, let oldProxies = oldIndex?.proxies {
+            existingByKey = Dictionary(oldProxies.map { ("\($0.assetID)/\($0.baseName)", $0) },
+                                       uniquingKeysWith: { first, _ in first })
+        } else {
+            existingByKey = [:]
+        }
+
         let assets = store.index.assets.filter { arguments.onlyAssetID == nil || $0.id == arguments.onlyAssetID }
         // AssetStore keeps only the bundles this pack holds. Name the others:
         // a DerivedMedia folder built from a partial pack has none of their
@@ -188,39 +283,77 @@ private enum Main {
                 "warning: bundles not in this pack, no proxies built: \(missingBundles.sorted().joined(separator: ", "))\n".utf8
             ))
         }
+
+        var workItems: [SpriteWorkItem] = []
+        var seenSprites = Set<String>()
         for asset in assets {
             guard let directory = try? store.url(for: asset) else { continue }
             for sprite in asset.sprites where sprite.spriteType == "frameSequence" {
                 guard let baseName = sprite.assetBaseName else { continue }
-                let names = (asset.media ?? []).compactMap(\.name).filter {
-                    $0.hasPrefix(baseName + "_") && URL(fileURLWithPath: $0).pathExtension.lowercased() == "heic"
-                }.sorted { naturalNumber($0) < naturalNumber($1) }
-                let urls = names.map { directory.appendingPathComponent($0) }
+                let key = "\(asset.id)/\(baseName)"
+                guard seenSprites.insert(key).inserted else { continue }
+                let matched: [(number: Int, name: String)] = (asset.media ?? []).compactMap { media in
+                    guard let name = media.name, let number = frameNumber(for: name, baseName: baseName) else { return nil }
+                    return (number, name)
+                }.sorted { $0.number == $1.number ? $0.name < $1.name : $0.number < $1.number }
+                let urls = matched.map { directory.appendingPathComponent($0.name) }
                 guard !urls.isEmpty else { continue }
-                let sourceDigest = try digest(urls: urls)
                 let bundle = asset.bundle ?? "unbundled"
                 let relativePath = "\(bundle)/\(asset.id)/\(baseName).mov"
                 let output = arguments.outputURL.appendingPathComponent(relativePath)
-                if oldIndex?.encoderVersion == encoderVersion,
-                   let existing = oldIndex?.proxy(assetID: asset.id, baseName: baseName),
-                   existing.sourceDigest == sourceDigest,
-                   FileManager.default.fileExists(
-                       atPath: arguments.outputURL.appendingPathComponent(existing.relativePath).path
-                   ) {
-                    records.append(existing)
-                    print("cached \(asset.id)/\(baseName)")
-                    continue
-                }
-                print("encoding \(asset.id)/\(baseName) (\(urls.count) frames)")
-                let result = try encode(urls: urls, output: output)
-                records.append(DerivedMediaProxy(
-                    assetID: asset.id, baseName: baseName, relativePath: relativePath,
-                    sourceDigest: sourceDigest, frameCount: urls.count, framesPerSecond: fps,
-                    width: result.width, height: result.height, containsAlpha: result.alpha,
-                    codec: result.alpha ? "hevcWithAlpha" : "hevc"
-                ))
+                workItems.append(SpriteWorkItem(assetID: asset.id, baseName: baseName,
+                                                relativePath: relativePath, urls: urls, output: output))
             }
         }
+
+        let lock = NSLock()
+        var records: [DerivedMediaProxy] = []
+        var firstError: Error?
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = arguments.jobs
+        for item in workItems {
+            queue.addOperation {
+                lock.lock()
+                let aborted = firstError != nil
+                lock.unlock()
+                if aborted { return }
+                do {
+                    let sourceDigest = try digest(urls: item.urls)
+                    let key = "\(item.assetID)/\(item.baseName)"
+                    if let existing = existingByKey[key],
+                       existing.sourceDigest == sourceDigest,
+                       FileManager.default.fileExists(
+                           atPath: arguments.outputURL.appendingPathComponent(existing.relativePath).path
+                       ) {
+                        lock.lock()
+                        records.append(existing)
+                        print("cached \(key)")
+                        lock.unlock()
+                        return
+                    }
+                    lock.lock()
+                    print("encoding \(key) (\(item.urls.count) frames)")
+                    lock.unlock()
+                    let result = try encode(urls: item.urls, output: item.output)
+                    let proxy = DerivedMediaProxy(
+                        assetID: item.assetID, baseName: item.baseName, relativePath: item.relativePath,
+                        sourceDigest: sourceDigest, frameCount: item.urls.count, framesPerSecond: fps,
+                        width: result.width, height: result.height, containsAlpha: result.alpha,
+                        codec: result.alpha ? "hevcWithAlpha" : "hevc"
+                    )
+                    lock.lock()
+                    records.append(proxy)
+                    lock.unlock()
+                } catch {
+                    lock.lock()
+                    if firstError == nil { firstError = error }
+                    lock.unlock()
+                }
+            }
+        }
+        queue.waitUntilAllOperationsAreFinished()
+        if let firstError { throw firstError }
+
         if arguments.onlyAssetID != nil, let oldIndex {
             let generatedKeys = Set(records.map { "\($0.assetID)/\($0.baseName)" })
             records.append(contentsOf: oldIndex.proxies.filter { !generatedKeys.contains("\($0.assetID)/\($0.baseName)") })

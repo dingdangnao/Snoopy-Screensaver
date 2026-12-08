@@ -6,6 +6,33 @@ public struct RelevancyScorer: Sendable {
         public let score: Int
     }
 
+    /// Precomputed lookup sets for a single `SelectionContext` so clause
+    /// matching avoids rebuilding `weatherConditions.union(moonPhases)` and
+    /// `routineConditions` on every candidate clause.
+    internal struct ContextLookup: Sendable {
+        let context: SelectionContext
+        let weatherAndMoon: Set<String>
+        let routines: Set<String>
+
+        init(_ context: SelectionContext) {
+            self.context = context
+            self.weatherAndMoon = context.weatherConditions.union(context.moonPhases)
+            if let routine = context.routine {
+                var combined = context.routineConditions
+                combined.insert(routine)
+                self.routines = combined
+            } else {
+                self.routines = context.routineConditions
+            }
+        }
+    }
+
+    internal struct Evaluation: Sendable {
+        let boost: RelevancyBoost
+        let calendarTags: Set<String>
+        let groupTags: Set<String>
+    }
+
     public init() {}
 
     public func score(_ asset: AssetRecord, context: SelectionContext, memory: SelectionMemory) -> Int? {
@@ -16,9 +43,13 @@ public struct RelevancyScorer: Sendable {
     /// history. Callers that own separate media pools can apply pool-local
     /// recency while retaining ordinary generic assets in the weighted draw.
     public func relevanceScore(_ asset: AssetRecord, context: SelectionContext) -> Int? {
+        relevanceScore(asset, lookup: ContextLookup(context))
+    }
+
+    internal func relevanceScore(_ asset: AssetRecord, lookup: ContextLookup) -> Int? {
         guard asset.integrity?.valid != false else { return nil }
-        guard dependenciesMatch(asset, context: context) else { return nil }
-        guard exclusionsMatch(asset, context: context) else { return nil }
+        guard dependenciesMatch(asset, lookup: lookup) else { return nil }
+        guard exclusionsMatch(asset, lookup: lookup) else { return nil }
         guard let relevancy = asset.relevancyData?.objectValue else { return 0 }
 
         var score = 0
@@ -33,16 +64,16 @@ public struct RelevancyScorer: Sendable {
             // impossible condition. tvOS keeps these in the selection pool
             // and boosts matching non-empty entries above them.
             if info.isEmpty {
-                score += dependencyBoost(asset, context: context)
+                score += dependencyBoost(asset, lookup: lookup)
                 return score
             }
             // Entries of one kind are alternatives; kinds combine. A moon
             // visitor tagged evening/lateNight and moonFull needs one of the
             // two times and the full moon, not either at any hour.
-            guard let matched = bestMatchPerKind(info, context: context) else { return nil }
+            guard let matched = bestMatchPerKind(info, lookup: lookup) else { return nil }
             score = matched
         }
-        score += dependencyBoost(asset, context: context)
+        score += dependencyBoost(asset, lookup: lookup)
         return score
     }
 
@@ -70,21 +101,66 @@ public struct RelevancyScorer: Sendable {
         _ asset: AssetRecord, category: RelevancyCategory, context: SelectionContext,
         yesterdaysWeather: Set<String>?
     ) -> RelevancyBoost? {
-        guard relevanceScore(asset, context: context) != nil else { return nil }
+        evaluate(asset, category: category, lookup: ContextLookup(context),
+                 yesterdaysWeather: yesterdaysWeather, collectTags: false)?.boost
+    }
+
+    /// Single-pass eligibility, boost, calendar-tag, and group-tag evaluation.
+    /// Replaces 4 separate `JSONValue` tree traversals per candidate in
+    /// `RelevancyEngine.score`.
+    internal func evaluate(
+        _ asset: AssetRecord, category: RelevancyCategory, lookup: ContextLookup,
+        yesterdaysWeather: Set<String>?, collectTags: Bool = true
+    ) -> Evaluation? {
+        guard asset.integrity?.valid != false,
+              dependenciesMatch(asset, lookup: lookup),
+              exclusionsMatch(asset, lookup: lookup) else { return nil }
+        let context = lookup.context
+        guard let relevancy = asset.relevancyData?.objectValue else {
+            return Evaluation(boost: RelevancyBoost(factor: 1.0, matchesSpecialDay: false),
+                              calendarTags: [], groupTags: [])
+        }
         var factor = 1.0
         var matchesSpecialDay = false
-        if case .array(let info)? = asset.relevancyData?.objectValue?["info"] {
+        var calTags: Set<String> = []
+        var grpTags: Set<String> = []
+
+        if case .array(let info) = relevancy["info"] {
+            // -1 marks a condition kind present on the asset that has not yet
+            // matched any entry; >= 0 holds the best matching boost factor.
             var bestByKind: [String: Double] = [:]
             for entry in info {
-                guard let clauses = entry.objectValue, !clauses.isEmpty,
-                      !clauses.keys.allSatisfy(Self.descriptiveKeys.contains),
-                      matches(clauses, context: context) else { continue }
+                guard let clauses = entry.objectValue, !clauses.isEmpty else { continue }
+                if collectTags {
+                    for (key, value) in clauses {
+                        if key == "calendar" {
+                            let toks = tokens(in: value, fallbackKey: key)
+                            calTags.formUnion(toks)
+                            if Self.groupRecencyKinds.contains(key) {
+                                for tok in toks { grpTags.insert("\(key):\(tok)") }
+                            }
+                        } else if Self.groupRecencyKinds.contains(key) {
+                            for tok in tokens(in: value, fallbackKey: key) {
+                                grpTags.insert("\(key):\(tok)")
+                            }
+                        }
+                    }
+                }
+                if clauses.keys.allSatisfy(Self.descriptiveKeys.contains) { continue }
+                let kind = Self.clauseKindKey(clauses)
+                guard matches(clauses, lookup: lookup) else {
+                    if bestByKind[kind] == nil { bestByKind[kind] = -1 }
+                    continue
+                }
                 var entryFactor = 1.0
                 for (key, value) in clauses {
                     switch key {
                     case "weather", "moonPhase", "moon":
-                        let current = context.weatherConditions.union(context.moonPhases)
-                        let matched = tokens(in: value, fallbackKey: key).intersection(current)
+                        // The packs author moon phases as weather conditions
+                        // ("moonFull"), and the saver records today's moon
+                        // phase with the weather, so a phase gets the boost
+                        // only on its first day, like any other condition.
+                        let matched = tokens(in: value, fallbackKey: key).intersection(lookup.weatherAndMoon)
                         if let yesterdaysWeather, !matched.isEmpty, matched.isDisjoint(with: yesterdaysWeather) {
                             entryFactor *= RelevancyBoosts.weatherNew
                         } else {
@@ -94,25 +170,35 @@ public struct RelevancyScorer: Sendable {
                         entryFactor *= RelevancyBoosts.hourlyEvent
                     case "calendar":
                         let matched = tokens(in: value, fallbackKey: key).intersection(context.calendarEvents)
-                        let boosts = matched.map { RelevancyBoosts.calendar($0, category: category) }
-                        if matched.contains(where: { RelevancyBoosts.calendar($0, category: category) == RelevancyBoosts.specialDay }) {
-                            matchesSpecialDay = true
+                        var bestCal = 1.0
+                        for event in matched {
+                            let val = RelevancyBoosts.calendar(event, category: category)
+                            if val == RelevancyBoosts.specialDay { matchesSpecialDay = true }
+                            if val > bestCal { bestCal = val }
                         }
-                        entryFactor *= boosts.max() ?? 1
+                        entryFactor *= bestCal
                     default:
                         break
                     }
                 }
-                let kind = clauses.keys.sorted().joined(separator: "+")
-                bestByKind[kind] = max(bestByKind[kind] ?? 0, entryFactor)
+                let prev = bestByKind[kind] ?? -1
+                if entryFactor > prev { bestByKind[kind] = entryFactor }
             }
-            factor = bestByKind.values.reduce(1, *)
+            for (_, val) in bestByKind {
+                guard val >= 0 else { return nil }
+                factor *= val
+            }
         }
-        if case .array(let dependencies)? = asset.relevancyData?.objectValue?["dependencies"],
-           !dependencies.isEmpty {
+        if case .array(let dependencies)? = relevancy["dependencies"], !dependencies.isEmpty {
             factor *= RelevancyBoosts.dependenciesFulfilled
         }
-        return RelevancyBoost(factor: factor, matchesSpecialDay: matchesSpecialDay)
+        return Evaluation(boost: RelevancyBoost(factor: factor, matchesSpecialDay: matchesSpecialDay),
+                          calendarTags: calTags, groupTags: grpTags)
+    }
+
+    private static func clauseKindKey(_ clauses: [String: JSONValue]) -> String {
+        if clauses.count == 1, let only = clauses.keys.first { return only }
+        return clauses.keys.sorted().joined(separator: "+")
     }
 
     /// The asset's tags that tvOS's group recency counts, as "kind:value":
@@ -151,30 +237,32 @@ public struct RelevancyScorer: Sendable {
     /// `spring`/`summer` + `morning`/`afternoon` bed needs one match of each
     /// kind, plus the location dependency on the mounted IdleScene.
     public func matchesEveryKind(_ asset: AssetRecord, context: SelectionContext) -> Bool {
+        let lookup = ContextLookup(context)
         guard asset.integrity?.valid != false,
-              dependenciesMatch(asset, context: context),
-              exclusionsMatch(asset, context: context) else { return false }
+              dependenciesMatch(asset, lookup: lookup),
+              exclusionsMatch(asset, lookup: lookup) else { return false }
         guard case .array(let info)? = asset.relevancyData?.objectValue?["info"] else { return true }
-        return bestMatchPerKind(info, context: context) != nil
+        return bestMatchPerKind(info, lookup: lookup) != nil
     }
 
     /// Groups entries by the kinds of condition they name. Every kind needs
     /// one matching entry; returns the most specific match, or nil.
-    private func bestMatchPerKind(_ info: [JSONValue], context: SelectionContext) -> Int? {
+    private func bestMatchPerKind(_ info: [JSONValue], lookup: ContextLookup) -> Int? {
         // -1 marks a kind none of whose entries match.
         var bestByKind: [String: Int] = [:]
         for candidate in info {
             guard let clauses = candidate.objectValue, !clauses.isEmpty else { continue }
-            let kind = clauses.keys.sorted().joined(separator: "+")
-            let match = matches(clauses, context: context) ? specificity(clauses) : -1
+            let kind = Self.clauseKindKey(clauses)
+            let match = matches(clauses, lookup: lookup) ? specificity(clauses) : -1
             bestByKind[kind] = max(bestByKind[kind] ?? -1, match)
         }
         guard bestByKind.values.allSatisfy({ $0 >= 0 }) else { return nil }
         return bestByKind.values.max() ?? 0
     }
 
-    private func matches(_ clauses: [String: JSONValue], context: SelectionContext) -> Bool {
-        clauses.allSatisfy { key, value in
+    private func matches(_ clauses: [String: JSONValue], lookup: ContextLookup) -> Bool {
+        let context = lookup.context
+        return clauses.allSatisfy { key, value in
             guard let object = value.objectValue else { return true }
             return object.allSatisfy { field, expected in
                 let expectedValues = tokens(in: expected, fallbackKey: field)
@@ -184,12 +272,10 @@ public struct RelevancyScorer: Sendable {
                 // and so on), although our context keeps ephemeris separate
                 // from current atmospheric weather.
                 case "weather":
-                    return !(context.weatherConditions.union(context.moonPhases)).isDisjoint(with: expectedValues)
+                    return !lookup.weatherAndMoon.isDisjoint(with: expectedValues)
                 case "timeOfDay": return context.timeOfDay.map(expectedValues.contains) ?? false
                 case "routine":
-                    var routines = context.routineConditions
-                    if let routine = context.routine { routines.insert(routine) }
-                    return !routines.isDisjoint(with: expectedValues)
+                    return !lookup.routines.isDisjoint(with: expectedValues)
                 case "calendar": return !context.calendarEvents.isDisjoint(with: expectedValues)
                 case "hourlyEvent": return !context.hourlyEvents.isDisjoint(with: expectedValues)
                 case "moonPhase", "moon": return !context.moonPhases.isDisjoint(with: expectedValues)
@@ -225,7 +311,8 @@ public struct RelevancyScorer: Sendable {
         }
     }
 
-    private func dependenciesMatch(_ asset: AssetRecord, context: SelectionContext) -> Bool {
+    private func dependenciesMatch(_ asset: AssetRecord, lookup: ContextLookup) -> Bool {
+        let context = lookup.context
         guard let values = asset.relevancyData?.objectValue?["dependencies"], case .array(let dependencies) = values else { return true }
         return dependencies.allSatisfy { dependency in
             if let name = dependency.stringValue { return context.fulfilledDependencies.contains(name) }
@@ -237,14 +324,15 @@ public struct RelevancyScorer: Sendable {
             if case .array(let infos) = object["info"], !infos.isEmpty {
                 return infos.contains { info in
                     guard let clauses = info.objectValue else { return false }
-                    return matches(clauses, context: context)
+                    return matches(clauses, lookup: lookup)
                 }
             }
             return true
         }
     }
 
-    private func exclusionsMatch(_ asset: AssetRecord, context: SelectionContext) -> Bool {
+    private func exclusionsMatch(_ asset: AssetRecord, lookup: ContextLookup) -> Bool {
+        let context = lookup.context
         guard let values = asset.relevancyData?.objectValue?["exclusions"], case .array(let exclusions) = values else { return true }
         return exclusions.allSatisfy { exclusion in
             if let name = exclusion.stringValue { return !context.excludedValues.contains(name) }
@@ -261,7 +349,7 @@ public struct RelevancyScorer: Sendable {
             if case .array(let infos) = object["info"], !infos.isEmpty {
                 let matchesInfo = infos.contains { info in
                     guard let clauses = info.objectValue else { return false }
-                    return matches(clauses, context: context)
+                    return matches(clauses, lookup: lookup)
                 }
                 return !matchesInfo
             }
@@ -269,7 +357,8 @@ public struct RelevancyScorer: Sendable {
         }
     }
 
-    private func dependencyBoost(_ asset: AssetRecord, context: SelectionContext) -> Int {
+    private func dependencyBoost(_ asset: AssetRecord, lookup: ContextLookup) -> Int {
+        let context = lookup.context
         guard let values = asset.relevancyData?.objectValue?["dependencies"], case .array(let dependencies) = values else { return 0 }
         return dependencies.reduce(0) { partial, item in
             if let name = item.stringValue, context.fulfilledDependencies.contains(name) { return partial + 15 }
@@ -280,7 +369,7 @@ public struct RelevancyScorer: Sendable {
                 if case .array(let infos) = object["info"], !infos.isEmpty {
                     infoMatches = infos.contains { info in
                         guard let clauses = info.objectValue else { return false }
-                        return matches(clauses, context: context)
+                        return matches(clauses, lookup: lookup)
                     }
                 } else {
                     infoMatches = true

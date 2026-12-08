@@ -41,14 +41,19 @@ public struct PlaybackSessionState: Codable, Sendable {
     /// currently eligible item has been used.
     public mutating func choose(from assets: [AssetRecord], pool: String, seed: UInt64) -> AssetRecord? {
         guard !assets.isEmpty else { return nil }
+        // Collapse duplicate historical copies by asset ID deterministically so
+        // multi-bundle assets never get extra weight.
+        let uniqueByID = assets.reduce(into: [String: AssetRecord]()) { result, asset in
+            if result[asset.id] == nil { result[asset.id] = asset }
+        }
+        let unique = Array(uniqueByID.values)
         var used = usedIDsByPool[pool, default: []]
-        var candidates = assets.filter { !used.contains($0.id) }
+        var candidates = unique.filter { !used.contains($0.id) }
         if candidates.isEmpty {
             used.removeAll()
-            candidates = assets
+            candidates = unique
         }
-        if let lastID = lastSelectedIDByPool[pool],
-           Set(candidates.map(\.id)).count > 1 {
+        if let lastID = lastSelectedIDByPool[pool], candidates.count > 1 {
             candidates.removeAll { $0.id == lastID }
         }
         let sorted = candidates.sorted { $0.id < $1.id }
@@ -273,13 +278,32 @@ public struct DurationPool: Codable, Sendable, Equatable {
         bags = self.pools.map { _ in [] }
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case pools, bags, poolIndex
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedPools = try container.decode([[Double]].self, forKey: .pools).filter { !$0.isEmpty }
+        self.pools = decodedPools
+        let decodedBags = try container.decodeIfPresent([[Double]].self, forKey: .bags) ?? []
+        if decodedBags.count == decodedPools.count {
+            self.bags = decodedBags
+        } else {
+            self.bags = decodedPools.map { _ in [] }
+        }
+        let decodedIndex = try container.decodeIfPresent(Int.self, forKey: .poolIndex) ?? 0
+        self.poolIndex = decodedPools.isEmpty ? 0 : ((decodedIndex % decodedPools.count) + decodedPools.count) % decodedPools.count
+    }
+
     public var minimum: Double { pools.joined().min() ?? Self.fallbackDuration }
     public var maximum: Double { pools.joined().max() ?? Self.fallbackDuration }
 
     public mutating func next(seed: UInt64) -> Double {
         guard !pools.isEmpty else { return Self.fallbackDuration }
-        let index = poolIndex % pools.count
+        let index = ((poolIndex % pools.count) + pools.count) % pools.count
         poolIndex = (index + 1) % pools.count
+        if bags.count != pools.count { bags = pools.map { _ in [] } }
         if bags[index].isEmpty { bags[index] = PlaybackSessionState.shuffled(pools[index], seed: seed) }
         return bags[index].removeLast()
     }
@@ -320,18 +344,51 @@ public struct IdleSceneResidency: Sendable, Equatable {
 }
 
 public struct PlaybackGraph: Sendable {
+    private struct PosePair: Hashable, Sendable {
+        let start: String
+        let end: String
+    }
+
     public let assetsByID: [String: AssetRecord]
+    private let poseTransitionsByPair: [PosePair: AssetRecord]
+    private let reactionEnterByPose: [String: AssetRecord]
+    private let reactionExitByPose: [String: AssetRecord]
 
     public init(assets: [AssetRecord]) {
         // Apple keeps historical copies of a few active scenes in multiple
         // bundles with the same asset ID. State-machine references only need
         // one record, so merge deterministically instead of trapping during
         // saver initialization. Newer bundle names sort after older ones.
-        self.assetsByID = assets.sorted {
+        let byID = assets.sorted {
             (($0.bundle ?? ""), $0.assetPath) < (($1.bundle ?? ""), $1.assetPath)
-        }.reduce(into: [:]) { result, asset in
+        }.reduce(into: [String: AssetRecord]()) { result, asset in
             result[asset.id] = asset
         }
+        self.assetsByID = byID
+
+        // Pre-index pose/reaction transitions once in sorted ID order so
+        // character-graph queries run in O(1) instead of sorting the entire
+        // index on every candidate check on the main thread.
+        var transitions: [PosePair: AssetRecord] = [:]
+        var enters: [String: AssetRecord] = [:]
+        var exits: [String: AssetRecord] = [:]
+        for asset in byID.values.sorted(by: { $0.id < $1.id }) {
+            if asset.kind == "characterPoseTransition",
+               let start = asset.startCharacterBasePoseID,
+               let end = asset.endCharacterBasePoseID {
+                let key = PosePair(start: start, end: end)
+                if transitions[key] == nil { transitions[key] = asset }
+            } else if asset.kind == "characterReactionTransitionPose", let phase = asset.phase {
+                if phase.kind == "enter", let start = phase.startCharacterPoseID, enters[start] == nil {
+                    enters[start] = asset
+                } else if phase.kind == "exit", let end = phase.endCharacterPoseID, exits[end] == nil {
+                    exits[end] = asset
+                }
+            }
+        }
+        self.poseTransitionsByPair = transitions
+        self.reactionEnterByPose = enters
+        self.reactionExitByPose = exits
     }
 
     public func actions(startingAt poseID: String, among assets: [AssetRecord]) -> [AssetRecord] {
@@ -372,11 +429,7 @@ public struct PlaybackGraph: Sendable {
     }
 
     public func poseTransition(from startID: String, to endID: String) -> AssetRecord? {
-        assetsByID.values.sorted { $0.id < $1.id }.first {
-            $0.kind == "characterPoseTransition"
-                && $0.startCharacterBasePoseID == startID
-                && $0.endCharacterBasePoseID == endID
-        }
+        poseTransitionsByPair[PosePair(start: startID, end: endID)]
     }
 
     public func animationQueue(currentPoseID: String, target: AssetRecord) -> [AssetRecord]? {
@@ -426,19 +479,11 @@ public struct PlaybackGraph: Sendable {
     }
 
     public func reactionEnter(from poseID: String) -> AssetRecord? {
-        assetsByID.values.sorted { $0.id < $1.id }.first {
-            $0.kind == "characterReactionTransitionPose"
-                && $0.phase?.kind == "enter"
-                && $0.phase?.startCharacterPoseID == poseID
-        }
+        reactionEnterByPose[poseID]
     }
 
     public func reactionExit(to poseID: String) -> AssetRecord? {
-        assetsByID.values.sorted { $0.id < $1.id }.first {
-            $0.kind == "characterReactionTransitionPose"
-                && $0.phase?.kind == "exit"
-                && $0.phase?.endCharacterPoseID == poseID
-        }
+        reactionExitByPose[poseID]
     }
 
     public func phaseSprites(in asset: AssetRecord, phase: String) -> [SpriteRecord] {
@@ -477,11 +522,25 @@ public struct PlaybackGraph: Sendable {
         isPlayable: (SceneTransitionSelection) -> Bool = { _ in true }
     ) -> [AssetRecord] {
         let scorer = RelevancyScorer()
+        var pairRelevantCache: [String: Bool] = [:]
+        var playableCache: [String: Bool] = [:]
         let reachable = activeScenes.filter { active in
             transitionCandidates(for: active).contains { candidate in
-                guard let pair = assetsByID[candidate.pairID],
-                      scorer.relevanceScore(pair, context: context) != nil else { return false }
-                return isPlayable(candidate)
+                let relevant: Bool
+                if let known = pairRelevantCache[candidate.pairID] {
+                    relevant = known
+                } else {
+                    let verdict = assetsByID[candidate.pairID]
+                        .map { scorer.relevanceScore($0, context: context) != nil } ?? false
+                    pairRelevantCache[candidate.pairID] = verdict
+                    relevant = verdict
+                }
+                guard relevant else { return false }
+                let key = candidate.categoryID + "|" + candidate.pairID
+                if let known = playableCache[key] { return known }
+                let playable = isPlayable(candidate)
+                playableCache[key] = playable
+                return playable
             }
         }
         return reachable.isEmpty ? activeScenes : reachable
@@ -535,8 +594,10 @@ public enum PhasedTimeline {
     public static func loopCount(
         toFill duration: TimeInterval, intro: TimeInterval, loop: TimeInterval, outro: TimeInterval
     ) -> Int {
-        guard loop > 0, duration.isFinite else { return 1 }
-        return max(1, Int(((duration - intro - outro) / loop).rounded()))
+        guard loop.isFinite, loop > 0, duration.isFinite, intro.isFinite, outro.isFinite else { return 1 }
+        let raw = ((duration - intro - outro) / loop).rounded()
+        guard raw.isFinite, raw >= 1 else { return 1 }
+        return Int(min(raw, Double(Int.max / 2)))
     }
 
     /// Where a playing timeline may stop ahead of its authored length: in

@@ -9,37 +9,90 @@ private enum SnoopyLoginItemClient {
               let executable = SnoopyCompanionBridge.applicationURL?.appendingPathComponent("Contents/MacOS/SnoopyCompanion") else {
             return "unavailable"
         }
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                let output = Pipe()
-                process.executableURL = executable
-                process.arguments = arguments
-                process.standardOutput = output
-                process.standardError = FileHandle.nullDevice
-                do {
-                    try process.run()
-                    let timeout = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-                    timeout.schedule(deadline: .now() + 15)
-                    timeout.setEventHandler {
-                        guard process.isRunning else { return }
-                        process.terminate()
-                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
-                            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-                        }
-                    }
-                    timeout.resume()
-                    defer { timeout.cancel() }
-                    let data = output.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-                    let result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-                    guard process.terminationStatus == 0, let status = result?["status"] as? String else {
-                        throw NSError(domain: "Snoopy", code: Int(process.terminationStatus),
-                                      userInfo: [NSLocalizedDescriptionKey: result?["errorTitle"] as? String ?? L("开机启动设置失败")])
-                    }
-                    continuation.resume(returning: status)
-                } catch { continuation.resume(throwing: error) }
+        let process = Process()
+        let stateLock = NSLock()
+        var cancelled = false
+        var started = false
+        let terminateProcess: () -> Void = {
+            stateLock.lock()
+            let shouldTerminate = started && process.isRunning
+            let pid = process.processIdentifier
+            stateLock.unlock()
+            guard shouldTerminate else { return }
+            process.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+                stateLock.lock()
+                let stillRunning = process.isRunning
+                stateLock.unlock()
+                if stillRunning, pid > 0 { kill(pid, SIGKILL) }
             }
+        }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    stateLock.lock()
+                    if cancelled {
+                        stateLock.unlock()
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    stateLock.unlock()
+                    let output = Pipe()
+                    process.executableURL = executable
+                    process.arguments = arguments
+                    process.standardOutput = output
+                    process.standardError = FileHandle.nullDevice
+                    do {
+                        try process.run()
+                        stateLock.lock()
+                        started = true
+                        let alreadyCancelled = cancelled
+                        stateLock.unlock()
+                        if alreadyCancelled { terminateProcess() }
+                        let killEscalation = DispatchWorkItem {
+                            stateLock.lock()
+                            let stillRunning = process.isRunning
+                            let pid = process.processIdentifier
+                            stateLock.unlock()
+                            if stillRunning, pid > 0 { kill(pid, SIGKILL) }
+                        }
+                        let timeout = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+                        timeout.schedule(deadline: .now() + 15)
+                        timeout.setEventHandler {
+                            stateLock.lock()
+                            let stillRunning = process.isRunning
+                            stateLock.unlock()
+                            guard stillRunning else { return }
+                            process.terminate()
+                            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3, execute: killEscalation)
+                        }
+                        timeout.resume()
+                        defer {
+                            timeout.cancel()
+                            killEscalation.cancel()
+                        }
+                        let data = try output.fileHandleForReading.readToEnd() ?? Data()
+                        process.waitUntilExit()
+                        let result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                        guard process.terminationStatus == 0, let status = result?["status"] as? String else {
+                            throw NSError(domain: "Snoopy", code: Int(process.terminationStatus),
+                                          userInfo: [NSLocalizedDescriptionKey: result?["errorTitle"] as? String ?? L("开机启动设置失败")])
+                        }
+                        continuation.resume(returning: status)
+                    } catch {
+                        if started && process.isRunning {
+                            process.terminate()
+                            process.waitUntilExit()
+                        }
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            stateLock.lock()
+            cancelled = true
+            stateLock.unlock()
+            terminateProcess()
         }
     }
 }
@@ -49,15 +102,27 @@ private final class SnoopyConfigurationWindow: NSWindow {
     override func cancelOperation(_ sender: Any?) { performClose(sender) }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if super.performKeyEquivalent(with: event) { return true }
-        // Menu-bar and saver hosts may not supply an Edit menu. Let the
-        // native field editor paste, including secure entry and undo handling.
+        // Menu-bar and saver hosts may not supply an Edit menu. Support
+        // standard editing shortcuts in text fields and selectable labels.
         guard event.type == .keyDown,
-              event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
-              event.charactersIgnoringModifiers?.lowercased() == "v",
+              let key = event.charactersIgnoringModifiers?.lowercased(),
               let editor = firstResponder as? NSTextView,
-              editor.isFieldEditor, editor.isEditable else { return false }
-        editor.paste(self)
-        return true
+              editor.isFieldEditor else { return false }
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if flags == .command {
+            switch key {
+            case "v" where editor.isEditable: editor.paste(self); return true
+            case "c": editor.copy(self); return true
+            case "x" where editor.isEditable: editor.cut(self); return true
+            case "a": editor.selectAll(self); return true
+            case "z" where editor.isEditable: editor.undoManager?.undo(); return true
+            default: return false
+            }
+        } else if flags == [.command, .shift], key == "z", editor.isEditable {
+            editor.undoManager?.redo()
+            return true
+        }
+        return false
     }
 }
 
@@ -128,6 +193,7 @@ final class SnoopySettingsHandoffController: NSObject, NSWindowDelegate {
             stack.leadingAnchor.constraint(equalTo: panel.contentView!.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: panel.contentView!.trailingAnchor, constant: -20),
             stack.topAnchor.constraint(equalTo: panel.contentView!.topAnchor, constant: 20),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: panel.contentView!.bottomAnchor, constant: -20),
             heading.widthAnchor.constraint(equalTo: stack.widthAnchor),
             actions.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
@@ -144,12 +210,17 @@ final class SnoopySettingsHandoffController: NSObject, NSWindowDelegate {
             isArmed = true
             hasAutomaticallyOpened = false
             let currentGeneration = generation
-            for name in [NSWindow.didBecomeKeyNotification, NSWindow.willBeginSheetNotification] {
-                let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                    Task { @MainActor in self?.openIfPresented(generation: currentGeneration) }
-                }
-                presentationObservers.append(observer)
+            let keyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification, object: panel, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.openIfPresented(generation: currentGeneration) }
             }
+            let sheetObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.openIfPresented(generation: currentGeneration) }
+            }
+            presentationObservers.append(contentsOf: [keyObserver, sheetObserver])
             // configureSheet is queried before the host attaches/runs the sheet.
             // Give the host its window first, then allow a handoff to begin.
             DispatchQueue.main.async { [weak self] in self?.openIfPresented(generation: currentGeneration) }
@@ -327,17 +398,31 @@ private final class SnoopyWallpaperSetupGuide: NSObject {
         content.translatesAutoresizingMaskIntoConstraints = false
         body.widthAnchor.constraint(equalToConstant: 340).isActive = true
         buttons.widthAnchor.constraint(equalTo: top.widthAnchor).isActive = true
-        sheet.contentView = content
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 200))
+        root.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            content.topAnchor.constraint(equalTo: root.topAnchor),
+            content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        sheet.contentView = root
         sheet.identifier = NSUserInterfaceItemIdentifier("settings.wallpaper.guide")
     }
 
     /// Starts at the first step not yet done; false when nothing is left.
     func begin() -> Bool {
         step = .wallpaper
+        skipped = false
         advancePastDone()
         guard step != .finished else { return false }
         present()
         return true
+    }
+
+    func dismiss() {
+        sheet.sheetParent?.endSheet(sheet)
+        onClose()
     }
 
     /// Called when what System Settings shows may have changed.
@@ -382,6 +467,8 @@ private final class SnoopyWallpaperSetupGuide: NSObject {
         icon.contentTintColor = step == .finished && !skipped ? .systemGreen : .controlAccentColor
         progress.isHidden = step == .finished
         skipButton.isHidden = step == .finished
+        skipButton.keyEquivalent = step == .finished ? "" : "\u{1b}"
+        primaryButton.keyEquivalent = step == .finished ? "\r" : "\r"
         sheet.contentView?.layoutSubtreeIfNeeded()
         if let size = sheet.contentView?.fittingSize { sheet.setContentSize(size) }
     }
@@ -462,6 +549,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     private var cards: [[SnoopySettingsRowView]] = []
     private var displayedProvider: SnoopyWeatherProvider = .openMeteo
     private var loadedQWeatherHost = ""
+    private var savingCredentialProvider: SnoopyWeatherProvider?
+    private var lastPlaceholderProvider: SnoopyWeatherProvider?
+    private var lastVolumeNotificationAt: TimeInterval = 0
+    private var pendingVolumePost: DispatchWorkItem?
     /// Weather writes reach the companion in order: a key typed before
     /// Update Weather is stored before the refresh is requested.
     private var weatherWrites: Task<Void, Never>?
@@ -946,25 +1037,39 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         soundSwitch.state = SnoopyPreferences.soundEnabled ? .on : .off
         wallpaperSoundSwitch.state = SnoopyPreferences.wallpaperSoundEnabled ? .on : .off
         volumeSlider.doubleValue = SnoopyPreferences.soundVolume
-        loginItemEdited = false
-        refreshLoginItem()
+        if !loginItemUpdating {
+            loginItemEdited = false
+            refreshLoginItem()
+        }
         keyField.stringValue = ""; updateKeyPlaceholder(); updateStatus(); updateEnabledState()
         refreshAssetAvailability()
     }
     private func updateKeyPlaceholder() {
-        let title = selectedProvider == .caiyun ? L("Token") : L("API Key")
+        let provider = selectedProvider
+        let title = provider == .caiyun ? L("Token") : L("API Key")
         keyRow?.titleView?.stringValue = title
         keyField.setAccessibilityLabel(title)
+        guard savingCredentialProvider != provider else {
+            keyField.placeholderString = L("正在保存…")
+            lastPlaceholderProvider = provider
+            return
+        }
+        if lastPlaceholderProvider != provider {
+            keyField.placeholderString = title
+            lastPlaceholderProvider = provider
+        }
         credentialQueryGeneration += 1
         credentialCheckTask?.cancel()
-        keyField.placeholderString = title
-        let provider = selectedProvider
-        guard provider.requiresKey else { return }
+        guard provider.requiresKey else {
+            keyField.placeholderString = title
+            return
+        }
         let generation = credentialQueryGeneration
         credentialCheckTask = Task { [weak self] in
             let readable = (try? await SnoopyCompanionBridge.credentialIsReadable(provider: provider.rawValue)) == true
             guard !Task.isCancelled, let self, self.credentialQueryGeneration == generation,
-                  self.selectedProvider == provider else { return }
+                  self.selectedProvider == provider,
+                  self.savingCredentialProvider != provider else { return }
             self.keyField.placeholderString = readable ? L("已保存") : title
             self.credentialCheckTask = nil
         }
@@ -997,6 +1102,8 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         let key = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         keyField.stringValue = ""
         guard provider.requiresKey, !key.isEmpty else { return }
+        savingCredentialProvider = provider
+        lastPlaceholderProvider = provider
         keyField.placeholderString = L("正在保存…")
         let previous = weatherWrites
         weatherWrites = Task { @MainActor [weak self] in
@@ -1007,32 +1114,45 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
             } catch {
                 self?.statusLabel.stringValue = error.localizedDescription
             }
+            if self?.savingCredentialProvider == provider { self?.savingCredentialProvider = nil }
             self?.updateKeyPlaceholder()
         }
     }
-    private func commitHost() {
+    @discardableResult
+    private func commitHost() -> Bool {
         let host = hostField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard host != SnoopyPreferences.qweatherHost else { return }
+        guard host != SnoopyPreferences.qweatherHost else { return true }
         if !host.isEmpty {
             do { _ = try SnoopyWeatherClient.normalizedQWeatherHost(host) }
-            catch { statusLabel.stringValue = error.localizedDescription; return }
+            catch { statusLabel.stringValue = error.localizedDescription; return false }
         }
         SnoopyPreferences.qweatherHost = host
         hostField.stringValue = host; loadedQWeatherHost = host
         weatherChanged()
+        return true
     }
-    private func commitCity() {
+    @discardableResult
+    private func commitCity() -> Bool {
         let city = cityField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard city != storedCity else { return }
+        guard city != storedCity else { return true }
         guard city.count >= 2 else {
-            statusLabel.stringValue = SnoopyWeatherError.invalidCity.localizedDescription; return
+            statusLabel.stringValue = SnoopyWeatherError.invalidCity.localizedDescription; return false
         }
         SnoopyPreferences.defaults.set(city, forKey: SnoopyPreferences.cityNameKey)
         cityField.stringValue = city
         weatherChanged()
+        return true
     }
-    /// Ends any field edit, which saves what was typed.
-    private func commitEdits() { panel.makeFirstResponder(nil) }
+    /// Ends any field edit, which saves what was typed. Returns false if an
+    /// active host or city edit failed validation.
+    @discardableResult
+    private func commitEdits() -> Bool {
+        panel.makeFirstResponder(nil)
+        var valid = true
+        if selectedProvider == .qweather { valid = commitHost() && valid }
+        if autoLocationSwitch.state != .on { valid = commitCity() && valid }
+        return valid
+    }
     func controlTextDidEndEditing(_ notification: Notification) {
         switch notification.object as? NSTextField {
         case keyField: commitKey(for: displayedProvider)
@@ -1053,7 +1173,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         updateKeyPlaceholder(); updateEnabledState(); weatherChanged()
     }
     @objc private func changeFrequency(_ sender: Any?) {
-        SnoopyPreferences.weatherRefreshHours = SnoopyPreferences.refreshHourChoices[max(0, frequencyPopup.indexOfSelectedItem)]
+        let index = frequencyPopup.indexOfSelectedItem
+        let hours = SnoopyPreferences.refreshHourChoices.indices.contains(index)
+            ? SnoopyPreferences.refreshHourChoices[index] : 1
+        SnoopyPreferences.weatherRefreshHours = hours
         weatherChanged()
     }
     @objc private func changeAutoLocation(_ sender: Any?) {
@@ -1069,12 +1192,13 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         weatherChanged()
     }
     @objc private func refresh(_ sender: Any?) {
-        commitEdits()
+        guard commitEdits() else { return }
         statusLabel.stringValue = L("正在更新…")
         weatherChanged("refresh")
     }
     @objc private func locate(_ sender: Any?) {
-        commitEdits()
+        panel.makeFirstResponder(nil)
+        if selectedProvider == .qweather, !commitHost() { return }
         autoLocationSwitch.state = .on
         SnoopyPreferences.weatherAutoLocation = true
         updateEnabledState()
@@ -1139,17 +1263,23 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         wallpaperSetupIndicator.toolTip = hint?.text
         wallpaperSetupIndicator.setAccessibilityLabel(hint?.text)
         if hint == nil { wallpaperSetupPopover?.close() }
-        wallpaperGuide?.refresh()
+        if !systemWallpaper {
+            wallpaperGuide?.dismiss()
+        } else {
+            wallpaperGuide?.refresh()
+        }
     }
     private weak var wallpaperSetupPopover: NSPopover?
     /// The missing step, with a way to System Settings.
     @objc private func showWallpaperSetup(_ sender: NSButton) {
+        wallpaperSetupPopover?.close()
+        let selection = SnoopySystemWallpaper.selection
         guard let hint = wallpaperSetupHint else { return }
         let label = NSTextField(wrappingLabelWithString: hint.text)
         label.font = .systemFont(ofSize: 12)
         label.isSelectable = false
         label.preferredMaxLayoutWidth = 340
-        let title = SnoopySystemWallpaper.selection.desktop ? L("打开屏幕保护程序设置…") : L("打开墙纸设置…")
+        let title = selection.desktop ? L("打开屏幕保护程序设置…") : L("打开墙纸设置…")
         let button = NSButton(title: title, target: self, action: #selector(openWallpaperSettings(_:)))
         button.bezelStyle = .rounded
         button.controlSize = .small
@@ -1235,28 +1365,50 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         SnoopyPreferences.unifiedDisplaysEnabled = unifiedDisplaysSwitch.state == .on
         SnoopyPreferences.soundEnabled = soundSwitch.state == .on
         SnoopyPreferences.wallpaperSoundEnabled = wallpaperSoundSwitch.state == .on
+        // The wallpaper extension reads these as soon as it is told.
         SnoopyPreferences.defaults.synchronize()
         SnoopyCompanionBridge.send(command: "displayPreferencesChanged")
         SnoopyCompanionBridge.postSoundSettingsChanged()
     }
-    /// Continuous: playing views follow the slider without a command per step.
+    /// Continuous: playing views follow the slider, throttled to ~20 Hz during
+    /// drags with an immediate post on drag end so cfprefsd/distnoted stay calm.
     @objc private func changeVolume(_ sender: Any?) {
         SnoopyPreferences.soundVolume = volumeSlider.doubleValue
-        SnoopyPreferences.defaults.synchronize()
-        SnoopyCompanionBridge.postSoundSettingsChanged()
+        let isFinal = NSApp.currentEvent?.type == .leftMouseUp
+        let now = ProcessInfo.processInfo.systemUptime
+        pendingVolumePost?.cancel()
+        pendingVolumePost = nil
+        // Saved before each post, so the views that read it get this value.
+        if isFinal || now - lastVolumeNotificationAt >= 0.05 {
+            lastVolumeNotificationAt = now
+            SnoopyPreferences.defaults.synchronize()
+            SnoopyCompanionBridge.postSoundSettingsChanged()
+        } else {
+            let delay = max(0.01, 0.05 - (now - lastVolumeNotificationAt))
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.pendingVolumePost = nil
+                self.lastVolumeNotificationAt = ProcessInfo.processInfo.systemUptime
+                SnoopyPreferences.defaults.synchronize()
+                SnoopyCompanionBridge.postSoundSettingsChanged()
+            }
+            pendingVolumePost = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
     }
     @objc private func changeLoginItem(_ sender: Any?) {
         let enable = loginItemSwitch.state == .on
         loginItemEdited = true; loginItemUpdating = true; updateEnabledState()
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             do {
                 let state = try await SnoopyLoginItemClient.request(["--set-login-item", enable ? "enabled" : "disabled"])
-                loginItemEdited = false; loginItemUpdating = false
-                applyLoginItemStatus(state)
+                self.loginItemEdited = false; self.loginItemUpdating = false
+                self.applyLoginItemStatus(state)
             } catch {
-                loginItemEdited = false; loginItemUpdating = false
-                statusLabel.stringValue = error.localizedDescription
-                refreshLoginItem()
+                self.loginItemEdited = false; self.loginItemUpdating = false
+                self.statusLabel.stringValue = error.localizedDescription
+                self.refreshLoginItem()
             }
         }
     }
@@ -1312,10 +1464,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         guard !loginItemEdited else { return }
         loginQueryGeneration += 1
         let generation = loginQueryGeneration
-        Task {
+        Task { [weak self] in
             let state = try? await SnoopyLoginItemClient.request(["--login-item-status"])
-            guard generation == loginQueryGeneration, !loginItemEdited else { return }
-            applyLoginItemStatus(state ?? "unavailable")
+            guard let self, generation == self.loginQueryGeneration, !self.loginItemEdited else { return }
+            self.applyLoginItemStatus(state ?? "unavailable")
         }
     }
     private func applyLoginItemStatus(_ state: String) {
@@ -1463,11 +1615,16 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         assetCheckTask?.cancel(); assetCheckTask = nil
         credentialQueryGeneration += 1
         credentialCheckTask?.cancel(); credentialCheckTask = nil
+        pendingVolumePost?.cancel(); pendingVolumePost = nil
         if let stateObserver { DistributedNotificationCenter.default().removeObserver(stateObserver); self.stateObserver = nil }
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver); self.screenObserver = nil }
         SnoopyCompanionBridge.setUsage(id: usageID, active: false, kind: "settings")
         if let parent = panel.sheetParent { parent.endSheet(panel, returnCode: returnCode) }
         else { panel.orderOut(nil) }
-        SnoopyCompanionBridge.send(command: "usageChanged")
+        // Notify an already-running companion without writing a command file
+        // or relaunching a companion that is quitting/uninstalling.
+        DistributedNotificationCenter.default().postNotificationName(
+            SnoopyCompanionBridge.notification, object: "usageChanged", userInfo: nil, deliverImmediately: true
+        )
     }
 }

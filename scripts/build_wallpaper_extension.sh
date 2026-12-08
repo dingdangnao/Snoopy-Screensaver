@@ -13,19 +13,21 @@ RESOURCES="${2:?usage: build_wallpaper_extension.sh /path/SnoopyWallpaper.appex 
 [ -f "$RESOURCES/asset-index.json" ] || { echo "missing saver resources: $RESOURCES" >&2; exit 2; }
 WORK="$ROOT/.build-wallpaper-extension"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
-ARCHS="${SNOOPY_WALLPAPER_ARCHS:-arm64 x86_64}"
+SWIFTC_VERSION="$(xcrun swiftc --version | head -n 1)"
+read -ra ARCHS <<< "${SNOOPY_WALLPAPER_ARCHS:-arm64 x86_64}"
+[ "${#ARCHS[@]}" -gt 0 ] || { echo 'SNOOPY_WALLPAPER_ARCHS must not be empty' >&2; exit 2; }
 SOURCES=("$SRC/SnoopyWallpaperExtension.swift" "$SRC/WallpaperSettingsModels.swift"
          "$ROOT"/Sources/SnoopyTVCore/*.swift "$ROOT"/ScreenSaver/*.swift)
 mkdir -p "$WORK"
+DIGEST="$( { shasum -a 256 "${SOURCES[@]}" "$SRC/WallpaperPrivate.h" "$SRC/WallpaperPrivate.m" "$0"
+             printf '%s\n%s\n' "$SDK" "$SWIFTC_VERSION"; } | shasum -a 256 | cut -d ' ' -f 1)"
 
 BINARIES=()
-for ARCH in $ARCHS; do
+for ARCH in "${ARCHS[@]}"; do
   TARGET="$ARCH-apple-macos26.0"
   BINARY="$WORK/SnoopyWallpaper-$ARCH"
   STAMP="$WORK/$ARCH.inputs"
   # Xcode runs this on every build; unchanged inputs keep the last binary.
-  DIGEST="$( { shasum -a 256 "${SOURCES[@]}" "$SRC/WallpaperPrivate.h" "$SRC/WallpaperPrivate.m" "$0"
-               printf '%s\n' "$SDK"; } | shasum -a 256 | cut -d ' ' -f 1)"
   if [ ! -f "$BINARY" ] || [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$DIGEST" ]; then
     xcrun clang -c -fobjc-arc -target "$TARGET" -isysroot "$SDK" "$SRC/WallpaperPrivate.m" -o "$WORK/WallpaperPrivate-$ARCH.o"
     xcrun swiftc -swift-version 5 -O -parse-as-library -target "$TARGET" -sdk "$SDK" \
@@ -51,9 +53,11 @@ fi
 cp "$SRC/Info.plist" "$DEST/Contents/Info.plist"
 for KEY in CFBundleShortVersionString CFBundleVersion; do
   VALUE="$(/usr/libexec/PlistBuddy -c "Print :$KEY" "$ROOT/App/Info.plist")"
-  /usr/libexec/PlistBuddy -c "Set :$KEY $VALUE" "$DEST/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :$KEY \"$VALUE\"" "$DEST/Contents/Info.plist"
 done
 /usr/bin/ditto "$RESOURCES" "$DEST/Contents/Resources"
+# The still WallpaperAgent exports for the login window after a restart.
+cp "$SRC/LoginWallpaper.png" "$DEST/Contents/Resources/LoginWallpaper.png"
 
 IDENTITY="${SNOOPY_WALLPAPER_SIGN_IDENTITY:--}"
 if [ -z "$IDENTITY" ] || [ "$IDENTITY" = - ]; then

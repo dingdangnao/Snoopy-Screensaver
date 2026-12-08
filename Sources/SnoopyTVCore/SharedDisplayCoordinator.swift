@@ -41,6 +41,26 @@ public final class SharedDisplayCoordinator {
     private var leadershipChanged = false
     private var lastRevision: String?
     private var lastAmendment: Int?
+    /// The snapshot file a follower last read. Every publish renames a new
+    /// file into place, so an unchanged identity means unchanged contents and
+    /// the 4 Hz poll need not read and decode it again.
+    private struct FileIdentity: Equatable {
+        let device: dev_t
+        let inode: UInt64
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = UInt64(info.st_ino)
+            size = info.st_size
+            mtimeSec = info.st_mtimespec.tv_sec
+            mtimeNsec = info.st_mtimespec.tv_nsec
+        }
+    }
+
+    private var lastSnapshotIdentity: FileIdentity?
     /// The revision in the snapshot file, while this leader wrote it.
     private var publishedRevision: String?
     private var publishedAmendment = 0
@@ -106,15 +126,18 @@ public final class SharedDisplayCoordinator {
             let tookLeadership = leadershipChanged
             leadershipChanged = false
             lastRevision = nil
+            lastAmendment = nil
+            lastSnapshotIdentity = nil
             return Update(revision: UUID().uuidString, payload: nil,
                           restartRequested: true, isLeader: true, tookLeadership: tookLeadership)
         }
         ownRequests = ownRequests.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard ownRequests.isEmpty else { return nil }
-        let data: Data
-        do { data = try Data(contentsOf: snapshotURL) }
-        catch where Self.isMissingFile(error) { return nil }
+        guard let statIdentity = Self.fileIdentity(snapshotURL) else { return nil }
+        if statIdentity == lastSnapshotIdentity { return nil }
+        guard let (data, readIdentity) = try Self.readFileWithIdentity(snapshotURL) else { return nil }
         let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
+        lastSnapshotIdentity = readIdentity
         guard snapshot.revision != lastRevision || snapshot.amendment != lastAmendment else { return nil }
         lastRevision = snapshot.revision
         lastAmendment = snapshot.amendment
@@ -186,6 +209,8 @@ public final class SharedDisplayCoordinator {
         publishedRevision = nil
         leadershipChanged = true
         lastRevision = nil
+        lastAmendment = nil
+        lastSnapshotIdentity = nil
         return true
     }
 
@@ -211,13 +236,39 @@ public final class SharedDisplayCoordinator {
         let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else { throw posixError() }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var renamed = false
         defer {
             try? handle.close()
-            try? FileManager.default.removeItem(at: temporary)
+            if !renamed { try? FileManager.default.removeItem(at: temporary) }
         }
         try handle.write(contentsOf: data)
         // rename replaces the snapshot atomically on the same filesystem.
         guard rename(temporary.path, url.path) == 0 else { throw posixError() }
+        renamed = true
+    }
+
+    /// Device, inode, size and modification time; nil when the file is
+    /// missing. Snapshots are only ever renamed into place, never rewritten.
+    private static func fileIdentity(_ url: URL) -> FileIdentity? {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return nil }
+        return FileIdentity(info)
+    }
+
+    /// Opens, stats, and reads the same file descriptor so the recorded
+    /// identity is guaranteed to match the bytes decoded (no stat-then-open
+    /// TOCTOU across concurrent renames).
+    private static func readFileWithIdentity(_ url: URL) throws -> (Data, FileIdentity)? {
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
+        if descriptor < 0 {
+            if errno == ENOENT { return nil }
+            throw posixError()
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw posixError() }
+        let data = try handle.readToEnd() ?? Data()
+        return (data, FileIdentity(info))
     }
 
     private static func posixError() -> NSError {

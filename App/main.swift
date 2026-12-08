@@ -2,6 +2,8 @@ import AppKit
 import Foundation
 import ScreenSaver
 import Darwin
+import ImageIO
+import OpenDirectory
 
 @MainActor
 final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -13,13 +15,22 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let updater = UpdateController()
     private var maintenanceTimer: Timer?
     private var commandObserver: NSObjectProtocol?
+    private var screenObserver: NSObjectProtocol?
+    private var settingsCloseObserver: NSObjectProtocol?
     private var configurationView: ScreenSaverView?
     private var configurationWindow: NSWindow?
+    private var hasOpenSettingsWindow: Bool {
+        configurationWindow.map { $0.isVisible || $0.isMiniaturized } ?? false
+    }
+    private let diagnosticsQueue = DispatchQueue(label: "com.dingdangnao.snoopy.diagnostics", qos: .utility)
     private var smokeMode: Bool
     private var smokeOutput: URL?
     private var idleExitScheduled = false
     private var refreshWhenUsageActivates = true
     private var automaticLaunch = false
+    /// Opened for a snoopy-screensaver:// URL, which brings up its own UI if
+    /// any: the wallpaper extension starts the app for the weather this way.
+    private var launchedForURL = false
     private let backgroundLaunch = CommandLine.arguments.contains("--background")
         || CommandLine.arguments.contains("--command")
 
@@ -31,6 +42,12 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         automaticLaunch = LoginItemManager.isAutomaticLaunch(NSAppleEventManager.shared().currentAppleEvent)
+        launchedForURL = Self.isURLEvent(NSAppleEventManager.shared().currentAppleEvent)
+    }
+
+    private static func isURLEvent(_ event: NSAppleEventDescriptor?) -> Bool {
+        guard let event else { return false }
+        return event.eventClass == AEEventClass(kInternetEventClass) && event.eventID == AEEventID(kAEGetURL)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -39,6 +56,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installApplicationMenu()
         automaticLaunch = automaticLaunch
             || LoginItemManager.isAutomaticLaunch(NSAppleEventManager.shared().currentAppleEvent)
+        launchedForURL = launchedForURL || Self.isURLEvent(NSAppleEventManager.shared().currentAppleEvent)
         weather.onUpdate = { [weak self] in
             self?.updateMenu()
             self?.exitIfUnused()
@@ -57,17 +75,33 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         weather.start()
         followSystemWallpaper()
         watchSystemWallpaper()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followSystemWallpaper() }
+        }
         applyPreferences(refreshUsage: false)
         processCommands()
         weather.refresh(force: false, interactiveLocation: false)
-        if !backgroundLaunch && !automaticLaunch { _ = presentSettings() }
+        // The URL a launch was for may arrive just after this; decide then.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.backgroundLaunch, !self.automaticLaunch, !self.launchedForURL,
+                      !self.hasOpenSettingsWindow else { return }
+                _ = self.presentSettings()
+            }
+        }
         exitIfUnused()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         maintenanceTimer?.invalidate()
+        storeWatcher?.cancel(); storeWatcher = nil
+        storeChange?.cancel(); storeChange = nil
         updater.stop()
         if let commandObserver { DistributedNotificationCenter.default().removeObserver(commandObserver) }
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let settingsCloseObserver { NotificationCenter.default.removeObserver(settingsCloseObserver) }
         weather.stop()
         wallpaper.stop()
         configurationView?.stopAnimation()
@@ -94,6 +128,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        if urls.contains(where: { $0.scheme?.lowercased() == "snoopy-screensaver" }) { launchedForURL = true }
         for url in urls {
             guard url.scheme?.lowercased() == "snoopy-screensaver", url.host == "settings",
                   url.path.isEmpty || url.path == "/", url.user == nil, url.password == nil,
@@ -183,6 +218,8 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         storeChange?.cancel(); storeChange = nil
         updater.stop()
         if let commandObserver { DistributedNotificationCenter.default().removeObserver(commandObserver); self.commandObserver = nil }
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver); self.screenObserver = nil }
+        if let settingsCloseObserver { NotificationCenter.default.removeObserver(settingsCloseObserver); self.settingsCloseObserver = nil }
         weather.onUpdate = nil
         wallpaper.onChange = nil
         weather.stop()
@@ -191,7 +228,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         configurationWindow?.orderOut(nil)
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem); self.statusItem = nil }
 
-        try? LoginItemManager.setEnabled(false)
+        LoginItemManager.unregisterForUninstall()
         WeatherCredentialStore.deleteAll()
         let uninstaller = SnoopyUninstaller.current(removingAssetPack: removingAssetPack)
         let outcome = uninstaller.perform()
@@ -257,10 +294,10 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // does the system wallpaper while it shows Snoopy.
         let systemWallpaper = SnoopySystemWallpaper.isSelected
         let inUse = SnoopyPreferences.menuBarIconVisible || wallpaper.enabled || systemWallpaper
-            || !usages.isEmpty || configurationWindow?.isVisible == true
+            || !usages.isEmpty || hasOpenSettingsWindow
         weather.setUsageActive(inUse, refreshIfActivated: refreshWhenUsageActivates)
         // Checked every minute, so choosing another wallpaper lets the app exit.
-        let needsLivenessCheck = !usages.isEmpty || configurationWindow?.isVisible == true || systemWallpaper
+        let needsLivenessCheck = !usages.isEmpty || hasOpenSettingsWindow || systemWallpaper
         if needsLivenessCheck && maintenanceTimer == nil {
             let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updateUsage(); self?.exitIfUnused() }
@@ -308,17 +345,20 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         value["processID"] = getpid()
         value["updatedAt"] = Date().timeIntervalSince1970
         value["bundlePath"] = Bundle.main.bundlePath
-        value["settingsVisible"] = configurationWindow?.isVisible == true
+        value["settingsVisible"] = hasOpenSettingsWindow
         value["settingsWindowNumber"] = configurationWindow?.windowNumber ?? 0
         value["loginItemStatus"] = LoginItemManager.status
         value["automaticLaunch"] = automaticLaunch
         value["backgroundLaunch"] = backgroundLaunch
+        value["launchedForURL"] = launchedForURL
         value["updateActive"] = updater.isActive
         guard let directory = try? SnoopyCompanionBridge.privateDirectory(""),
               let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]) else { return }
         let url = directory.appendingPathComponent("status.json")
-        try? data.write(to: url, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        diagnosticsQueue.async {
+            try? data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
     }
 
     private func populateMenu(_ menu: NSMenu) {
@@ -368,13 +408,14 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settings = NSMenuItem(title: L("设置…"), action: #selector(showSettings(_:)), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
+        let loginStatus = LoginItemManager.status
         let loginItem = NSMenuItem(title: L("开机启动"), action: #selector(toggleLoginItem(_:)), keyEquivalent: "")
         loginItem.target = self
-        loginItem.state = LoginItemManager.status == "enabled" ? .on
-            : (LoginItemManager.status == "requiresApproval" ? .mixed : .off)
+        loginItem.state = loginStatus == "enabled" ? .on
+            : (loginStatus == "requiresApproval" ? .mixed : .off)
         loginItem.isEnabled = LoginItemManager.isInstalledApplication
         menu.addItem(loginItem)
-        if LoginItemManager.status == "requiresApproval" {
+        if loginStatus == "requiresApproval" {
             let loginSettings = NSMenuItem(title: L("登录项设置…"), action: #selector(showLoginItemSettings(_:)), keyEquivalent: "")
             loginSettings.target = self
             menu.addItem(loginSettings)
@@ -463,12 +504,21 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard descriptor >= 0 else { return }
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: descriptor, eventMask: [.write, .rename, .delete], queue: .main)
-        source.setEventHandler { [weak self] in
+        source.setEventHandler { [weak self, weak source] in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                let flags = source?.data ?? []
+                if flags.contains(.rename) || flags.contains(.delete) {
+                    self.storeWatcher?.cancel()
+                    self.storeWatcher = nil
+                }
                 self.storeChange?.cancel()
                 let work = DispatchWorkItem { [weak self] in
-                    MainActor.assumeIsolated { self?.followSystemWallpaper() }
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        if self.storeWatcher == nil { self.watchSystemWallpaper() }
+                        self.followSystemWallpaper()
+                    }
                 }
                 self.storeChange = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
@@ -519,6 +569,35 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if SnoopySystemWallpaper.isSelected { SnoopyCompanionBridge.postNextScene() }
     }
 
+    /// Once, over the settings window: the login window after a restart may
+    /// still show the black still an older Snoopy left there. macOS exports a
+    /// new still only when the chosen wallpaper changes, so choosing another
+    /// wallpaper for a moment and then Snoopy again replaces it.
+    private func offerLoginPictureTip(over window: NSWindow) {
+        let key = "SnoopyLoginPictureTipShown"
+        let defaults = SnoopyPreferences.defaults
+        guard SnoopyPreferences.systemWallpaperAvailable, !defaults.bool(forKey: key) else { return }
+        guard SnoopySystemWallpaper.selection.desktop, LoginWindowPicture.mayBeBlank else {
+            defaults.set(true, forKey: key)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, window.isVisible, window.attachedSheet == nil, !self.updater.isActive,
+                      !defaults.bool(forKey: key) else { return }
+                defaults.set(true, forKey: key)
+                let alert = NSAlert()
+                alert.messageText = L("重启后登录界面是黑的？")
+                alert.informativeText = L("旧版 Snoopy 可能给开机后的登录界面留下了一张黑色画面。在「墙纸」设置里先换成别的墙纸，等半分钟，再换回 Snoopy，下次重启就会显示 Snoopy。")
+                alert.addButton(withTitle: L("知道了"))
+                alert.addButton(withTitle: L("打开墙纸设置…"))
+                alert.beginSheetModal(for: window) { response in
+                    if response == .alertSecondButtonReturn { SnoopySystemWallpaper.openSettings() }
+                }
+            }
+        }
+    }
+
     @objc private func checkForUpdates(_ sender: Any?) { updater.checkForUpdates() }
 
     @objc private func showSettings(_ sender: Any?) {
@@ -542,6 +621,17 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if configurationView == nil { configurationView = try wallpaper.makeConfigurationView() }
             guard let panel = configurationView?.configureSheet else { return false }
             configurationWindow = panel
+            if let settingsCloseObserver { NotificationCenter.default.removeObserver(settingsCloseObserver) }
+            settingsCloseObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: panel, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    DispatchQueue.main.async {
+                        self?.updateUsage()
+                        self?.exitIfUnused()
+                    }
+                }
+            }
             if panel.isMiniaturized { panel.deminiaturize(nil) }
             panel.center()
             panel.makeKeyAndOrderFront(nil)
@@ -551,6 +641,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.activate(ignoringOtherApps: true)
             updateUsage()
             writeDiagnostics()
+            offerLoginPictureTip(over: panel)
             return true
         } catch {
             let alert = NSAlert()
@@ -563,7 +654,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func exitIfUnused() {
         guard !smokeMode, !weather.isRefreshing, !updater.isActive, !SnoopyPreferences.menuBarIconVisible, !wallpaper.enabled,
-              configurationWindow?.isVisible != true, SnoopyCompanionBridge.activeUsage().isEmpty,
+              !hasOpenSettingsWindow, SnoopyCompanionBridge.activeUsage().isEmpty,
               // The system wallpaper's scenes follow the weather this app fetches.
               !SnoopySystemWallpaper.isSelected else {
             idleExitScheduled = false
@@ -579,7 +670,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func exitAfterGrace() {
         idleExitScheduled = false
         guard !weather.isRefreshing, !updater.isActive, !SnoopyPreferences.menuBarIconVisible, !wallpaper.enabled,
-              configurationWindow?.isVisible != true, SnoopyCompanionBridge.activeUsage().isEmpty,
+              !hasOpenSettingsWindow, SnoopyCompanionBridge.activeUsage().isEmpty,
               !SnoopySystemWallpaper.isSelected else { return }
         NSApp.terminate(nil)
     }
@@ -612,6 +703,62 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
+    }
+}
+
+/// After a restart the login window shows a still that macOS exports from the
+/// desktop wallpaper into /var/db/Wallpapers/<GeneratedUID>/ and copies to the
+/// Preboot volume. Older versions of Snoopy's extension handed it a black
+/// frame. WallpaperAgent exports again only when the chosen wallpaper differs
+/// from the one recorded there, never because the picture changed.
+enum LoginWindowPicture {
+    /// The exported still may be Snoopy's black one: it is, or the folder is
+    /// not readable (wallpaperexportd makes it root-only when it exports).
+    static var mayBeBlank: Bool {
+        guard let folder = userFolder else { return false }
+        let metadataURL = folder.appendingPathComponent("Metadata.plist")
+        guard let data = try? Data(contentsOf: metadataURL) else {
+            let files = FileManager.default
+            let parent = folder.deletingLastPathComponent().path
+            return !files.isReadableFile(atPath: parent)
+                || (files.fileExists(atPath: folder.path) && !files.isReadableFile(atPath: metadataURL.path))
+        }
+        guard let metadata = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let choices = (metadata["Content"] as? [String: Any])?["Choices"] as? [[String: Any]],
+              choices.contains(where: { ($0["Provider"] as? String)?.hasPrefix(SnoopySystemWallpaper.providerPrefix) == true })
+        else { return false }
+        return isBlack(folder.appendingPathComponent("Wallpaper.png"))
+    }
+
+    private static var userFolder: URL? {
+        guard let node = try? ODNode(session: .default(), type: ODNodeType(kODNodeTypeLocalNodes)),
+              let record = try? node.record(withRecordType: kODRecordTypeUsers, name: NSUserName(),
+                                            attributes: [kODAttributeTypeGUID]),
+              let guid = (try? record.values(forAttribute: kODAttributeTypeGUID))?.first as? String,
+              UUID(uuidString: guid) != nil
+        else { return nil }
+        return URL(fileURLWithPath: "/var/db/Wallpapers", isDirectory: true).appendingPathComponent(guid, isDirectory: true)
+    }
+
+    /// Every pixel of a small thumbnail is close to black.
+    private static func isBlack(_ url: URL) -> Bool {
+        let side = 32
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: side,
+              ] as CFDictionary),
+              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let pixels = context.data
+        else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let bytes = pixels.bindMemory(to: UInt8.self, capacity: side * side * 4)
+        for index in 0..<(side * side) where max(bytes[index * 4], bytes[index * 4 + 1], bytes[index * 4 + 2]) > 16 {
+            return false
+        }
+        return true
     }
 }
 
@@ -675,7 +822,7 @@ if let rawProvider = argument("--check-credential"), let provider = SnoopyWeathe
 
 if arguments.contains("--store-credential") {
     do {
-        let data = FileHandle.standardInput.readDataToEndOfFile()
+        let data = try FileHandle.standardInput.read(upToCount: 64 * 1024 + 1) ?? Data()
         guard data.count <= 64 * 1024,
               let value = try JSONSerialization.jsonObject(with: data) as? [String: String],
               let provider = value["provider"], let key = value["key"] else { exit(2) }
@@ -746,14 +893,27 @@ if smokeOutput == nil {
     if let directory = try? SnoopyCompanionBridge.privateDirectory("") {
         lockDescriptor = open(directory.appendingPathComponent("companion.lock").path, O_CREAT | O_RDWR, 0o600)
         if lockDescriptor >= 0, flock(lockDescriptor, LOCK_EX | LOCK_NB) != 0 {
-            var acquired = false
-            for _ in 0..<30 {
+            if submittedCommand == nil {
+                // Another instance owns the lock: tell it once, then take over
+                // only if it was quitting and lets go within 3 seconds.
+                DistributedNotificationCenter.default().postNotificationName(
+                    SnoopyCompanionBridge.notification, object: nil, userInfo: nil, deliverImmediately: true
+                )
+                var acquired = false
+                for _ in 0..<30 {
+                    usleep(100_000)
+                    if flock(lockDescriptor, LOCK_EX | LOCK_NB) == 0 { acquired = true; break }
+                }
+                if !acquired { exit(0) }
+            }
+            var acquired = submittedCommand == nil
+            for _ in 0..<30 where !acquired {
                 DistributedNotificationCenter.default().postNotificationName(SnoopyCompanionBridge.notification, object: nil, userInfo: nil, deliverImmediately: true)
                 if let submittedCommand, !FileManager.default.fileExists(atPath: submittedCommand.path) { exit(0) }
                 if flock(lockDescriptor, LOCK_EX | LOCK_NB) == 0 { acquired = true; break }
                 usleep(100_000)
             }
-            if !acquired { exit(submittedCommand == nil ? 0 : 5) }
+            if !acquired { exit(5) }
         }
     }
 }

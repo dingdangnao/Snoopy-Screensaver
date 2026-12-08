@@ -12,6 +12,8 @@ def verify_archive(path):
     path = Path(path)
     with path.open("rb") as stream:
         header = stream.read(28)
+        if len(header) != 28:
+            raise ValueError("truncated XAR header")
         magic, header_size, version, compressed_size, xml_size, _ = struct.unpack(">4sHHQQI", header)
         if magic != b"xar!" or version != 1 or header_size < 28:
             raise ValueError("invalid XAR header")
@@ -44,9 +46,18 @@ def verify_archive(path):
         checksum = root.find("toc/checksum")
         if checksum is None:
             raise ValueError("XAR table checksum missing")
-        stream.seek(heap + int(checksum.findtext("offset")))
-        saved = stream.read(int(checksum.findtext("size")))
-        if hashlib.new(checksum.attrib["style"], compressed).digest() != saved:
+        checksum_offset_text = checksum.findtext("offset")
+        checksum_size_text = checksum.findtext("size")
+        checksum_style = checksum.attrib.get("style")
+        if checksum_offset_text is None or checksum_size_text is None or not checksum_style:
+            raise ValueError("XAR table checksum metadata missing")
+        checksum_offset = int(checksum_offset_text)
+        checksum_size = int(checksum_size_text)
+        if checksum_offset < 0 or checksum_size <= 0 or heap + checksum_offset + checksum_size > archive_size:
+            raise ValueError("XAR table checksum is outside archive")
+        stream.seek(heap + checksum_offset)
+        saved = stream.read(checksum_size)
+        if hashlib.new(checksum_style, compressed).digest() != saved:
             raise ValueError("XAR table checksum mismatch")
         checked = 0
         for data in root.findall(".//file/data"):

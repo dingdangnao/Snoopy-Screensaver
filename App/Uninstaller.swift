@@ -57,10 +57,13 @@ struct SnoopyUninstaller {
             }
         }
         // A nested companion (the saver's helper) goes with its saver.
-        if let runningBundle, Self.isSnoopy(runningBundle),
-           !found.contains(where: { runningBundle.standardizedFileURL.path.hasPrefix($0.standardizedFileURL.path + "/") }),
-           !found.contains(where: { $0.standardizedFileURL == runningBundle.standardizedFileURL }) {
-            found.append(runningBundle)
+        if let runningBundle, Self.isSnoopy(runningBundle) {
+            let resolvedRunning = runningBundle.standardizedFileURL.resolvingSymlinksInPath().path
+            let covered = found.contains { bundle in
+                let resolved = bundle.standardizedFileURL.resolvingSymlinksInPath().path
+                return resolved == resolvedRunning || resolvedRunning.hasPrefix(resolved + "/")
+            }
+            if !covered { found.append(runningBundle) }
         }
         var seen = Set<String>()
         return found.filter { seen.insert($0.resolvingSymlinksInPath().path).inserted }
@@ -91,6 +94,11 @@ struct SnoopyUninstaller {
             library.appendingPathComponent("Containers/\(Self.extensionIdentifier)"),
         ]
         urls += preferenceDomains.map { library.appendingPathComponent("Preferences/\($0).plist") }
+        let byHostDir = library.appendingPathComponent("Preferences/ByHost", isDirectory: true)
+        for name in (try? manager.contentsOfDirectory(atPath: byHostDir.path)) ?? []
+        where name.hasPrefix("\(Self.saverIdentifier).") && name.hasSuffix(".plist") {
+            urls.append(byHostDir.appendingPathComponent(name))
+        }
         return urls
     }
 
@@ -120,11 +128,13 @@ struct SnoopyUninstaller {
         if removesAssetPack, FileManager.default.fileExists(atPath: assetPack.path) {
             if trash(assetPack) { outcome.trashed.append(assetPack) } else { outcome.failed.append(assetPack) }
         }
-        removeLeftovers()
         if touchesSystem {
-            // WallpaperAgent forgets the removed extension only when it starts again.
+            // Restart WallpaperAgent BEFORE removing leftovers so it cannot
+            // respawn SnoopyWallpaper and recreate the deleted container.
             Self.run("/usr/bin/pkill", ["-x", "-u", String(getuid()), "WallpaperAgent"])
+            Self.run("/usr/bin/pkill", ["-x", "-u", String(getuid()), "SnoopyWallpaper"])
         }
+        removeLeftovers()
         return outcome
     }
 

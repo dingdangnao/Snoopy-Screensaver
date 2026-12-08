@@ -345,3 +345,6 @@
 "素材包保留在 %@。" = "The asset pack stays in %@.";
 "若桌面或屏保仍是 Snoopy，请在系统设置中另选。" = "If the desktop or screen saver still shows Snoopy, choose another in System Settings.";
 "以下项目请手动删除：" = "Please delete these items yourself:";
+"重启后登录界面是黑的？" = "Black login screen after a restart?";
+"旧版 Snoopy 可能给开机后的登录界面留下了一张黑色画面。在「墙纸」设置里先换成别的墙纸，等半分钟，再换回 Snoopy，下次重启就会显示 Snoopy。" = "An older Snoopy may have left a black picture on the login screen you see after a restart. In Wallpaper settings, choose another wallpaper, wait about half a minute, then choose Snoopy again. The next restart shows Snoopy.";
+"知道了" = "Got It";

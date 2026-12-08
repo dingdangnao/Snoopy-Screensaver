@@ -62,10 +62,14 @@ public enum SnoopyCalendarResolver {
             events.insert(event)
         }
 
-        var chinese = Calendar(identifier: .chinese)
-        chinese.timeZone = calendar.timeZone
-        let lunar = chinese.dateComponents([.month, .day], from: date)
-        if lunar.month == 1 && lunar.day == 1 { events.insert("lunarNewYear") }
+        // Lunar New Year always falls between Jan 21 and Feb 20; skip loading
+        // ICU Chinese calendar data for the other 10 months of the year.
+        if month == 1 || month == 2 {
+            var chinese = Calendar(identifier: .chinese)
+            chinese.timeZone = calendar.timeZone
+            let lunar = chinese.dateComponents([.month, .day], from: date)
+            if lunar.month == 1 && lunar.day == 1 { events.insert("lunarNewYear") }
+        }
         return events
     }
 
@@ -139,14 +143,28 @@ public enum SnoopyCalendarResolver {
 
     public static func hourlyEvents(for date: Date, sunrise: Date?, sunset: Date?, calendar: Calendar = .current) -> Set<String> {
         var events = Set<String>()
-        let minute = calendar.component(.minute, from: date)
+        let components = calendar.dateComponents([.hour, .minute, .second], from: date)
+        let hour = components.hour ?? 0
+        let minute = components.minute ?? 0
         if minute <= 5 || minute >= 55 { events.insert("onTheHour") }
-        let hour = calendar.component(.hour, from: date)
         if hour == 0 && minute < 15 { events.insert("midnight") }
         if hour == 12 && minute < 15 { events.insert("midday") }
-        if let sunrise, abs(date.timeIntervalSince(sunrise)) <= 15 * 60 { events.insert("sunrise") }
-        if let sunset, abs(date.timeIntervalSince(sunset)) <= 15 * 60 { events.insert("sunset") }
+        let currentHours = Double(hour) + Double(minute) / 60 + Double(components.second ?? 0) / 3600
+        // Compare circular time-of-day distance (within 15 min) so a cached
+        // weather snapshot fetched before midnight still triggers sunrise/sunset
+        // on the next calendar day.
+        if let sunrise, isWithinQuarterHour(currentHours, of: hours(of: sunrise, calendar: calendar)) {
+            events.insert("sunrise")
+        }
+        if let sunset, isWithinQuarterHour(currentHours, of: hours(of: sunset, calendar: calendar)) {
+            events.insert("sunset")
+        }
         return events
+    }
+
+    private static func isWithinQuarterHour(_ a: Double, of b: Double) -> Bool {
+        let diff = abs(a - b)
+        return min(diff, 24 - diff) <= 0.25 + 1e-9
     }
 
     public static func moonCondition(for date: Date) -> String {

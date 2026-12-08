@@ -457,8 +457,13 @@ public struct SelectionMemory: Codable, Sendable {
         var items = playTimesByPool[pool, default: [:]]
         items[id, default: []].append(date)
         let window = max(Frecency.maxRecencyInterval, Frecency.maxFrequencyInterval)
-        for (key, times) in items {
-            let kept = times.filter { date.timeIntervalSince($0) < window && $0 <= date.addingTimeInterval(60) }
+        let futureLimit = date.addingTimeInterval(60)
+        for key in Array(items.keys) {
+            guard let times = items[key] else { continue }
+            let needsPrune = times.count > Frecency.maxFrequencyCount
+                || times.contains { date.timeIntervalSince($0) >= window || $0 > futureLimit }
+            guard needsPrune else { continue }
+            let kept = times.filter { date.timeIntervalSince($0) < window && $0 <= futureLimit }
             items[key] = kept.isEmpty ? nil : Array(kept.suffix(Frecency.maxFrequencyCount))
         }
         playTimesByPool[pool] = items
@@ -476,11 +481,12 @@ public struct SelectionMemory: Codable, Sendable {
     }
 
     /// Remembers the latest conditions of `day` and drops days older than
-    /// the previous one.
+    /// the previous one (as well as future dates from transient clock skew).
     public mutating func recordWeather(_ conditions: Set<String>, onDay day: String) {
         guard !conditions.isEmpty else { return }
         weatherByDay[day] = conditions.sorted()
-        let kept = weatherByDay.keys.sorted().suffix(2)
+        let validKeys = weatherByDay.keys.filter { $0 <= day }.sorted()
+        let kept = Set(validKeys.suffix(2))
         weatherByDay = weatherByDay.filter { kept.contains($0.key) }
     }
 

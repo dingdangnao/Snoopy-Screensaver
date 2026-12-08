@@ -30,7 +30,12 @@ final class UpdateController: NSObject {
     private(set) var isActive = false
 
     private var timer: Timer?
+    private var initialCheckWork: DispatchWorkItem?
+    private var checkTask: Task<Void, Never>?
+    private var checkPromotedToUser = false
+    private var stopped = false
     private var downloadTask: Task<Void, Never>?
+    private var isDownloading = false
     private var progressPanel: NSPanel?
     private var progressIndicator: NSProgressIndicator?
     private var progressLabel: NSTextField?
@@ -58,7 +63,12 @@ final class UpdateController: NSObject {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         // Leave launch, login and the first weather refresh to themselves.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.checkAutomatically() }
+        let initial = DispatchWorkItem { [weak self] in
+            self?.initialCheckWork = nil
+            self?.checkAutomatically()
+        }
+        initialCheckWork = initial
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: initial)
     }
 
     /// Installers of this version or an older one have done their work. A
@@ -73,48 +83,83 @@ final class UpdateController: NSObject {
     }
 
     func stop() {
+        stopped = true
         timer?.invalidate()
         timer = nil
+        initialCheckWork?.cancel()
+        initialCheckWork = nil
+        checkTask?.cancel()
+        checkTask = nil
         downloadTask?.cancel()
     }
 
     // MARK: Checking
 
     private func checkAutomatically() {
-        guard !isActive, SnoopyUpdate.isAutomaticCheckDue(lastCheck: SnoopyPreferences.lastUpdateCheck, now: .now),
+        guard !stopped, !isActive, SnoopyUpdate.isAutomaticCheckDue(lastCheck: SnoopyPreferences.lastUpdateCheck, now: .now),
               canPresentAutomatically() else { return }
         isActive = true
-        Task {
-            defer { finish() }
-            guard let release = try? await fetchLatestRelease() else { return }
-            guard case .available(let release) = SnoopyUpdate.evaluate(
-                release, currentVersion: currentVersion, skippedVersion: SnoopyPreferences.skippedUpdateVersion
-            ), canPresentAutomatically() else { return }
-            presentUpdate(release, userInitiated: false)
+        checkPromotedToUser = false
+        checkTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.checkTask = nil; self.checkPromotedToUser = false; self.finish() }
+            do {
+                let release = try await self.fetchLatestRelease()
+                guard !Task.isCancelled, !self.stopped else { return }
+                let userInitiated = self.checkPromotedToUser
+                let outcome = SnoopyUpdate.evaluate(
+                    release, currentVersion: self.currentVersion, skippedVersion: SnoopyPreferences.skippedUpdateVersion
+                )
+                switch outcome {
+                case .available(let release):
+                    if userInitiated || self.canPresentAutomatically() {
+                        self.presentUpdate(release, userInitiated: userInitiated)
+                    }
+                case .skipped(let release):
+                    if userInitiated { self.presentUpdate(release, userInitiated: true) }
+                case .upToDate:
+                    if userInitiated {
+                        self.showAlert(L("已是最新版本"), String(format: L("Snoopy %@ 是目前的最新版本。"), self.currentVersion))
+                    }
+                }
+            } catch {
+                if self.checkPromotedToUser, !Task.isCancelled, !self.stopped {
+                    self.showAlert(L("无法检查更新"), error.localizedDescription)
+                }
+            }
         }
     }
 
     /// The menu command: always reports the result, and offers a skipped version again.
     func checkForUpdates() {
-        guard !isActive else {
+        guard !stopped else { return }
+        if isActive {
+            if checkTask != nil {
+                // Promote an in-flight automatic check so the user gets feedback.
+                checkPromotedToUser = true
+                return
+            }
             progressPanel?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
         isActive = true
-        Task {
-            defer { finish() }
+        checkTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.checkTask = nil; self.finish() }
             do {
-                let release = try await fetchLatestRelease()
-                switch SnoopyUpdate.evaluate(release, currentVersion: currentVersion,
+                let release = try await self.fetchLatestRelease()
+                guard !Task.isCancelled, !self.stopped else { return }
+                switch SnoopyUpdate.evaluate(release, currentVersion: self.currentVersion,
                                              skippedVersion: SnoopyPreferences.skippedUpdateVersion) {
                 case .available(let release), .skipped(let release):
-                    presentUpdate(release, userInitiated: true)
+                    self.presentUpdate(release, userInitiated: true)
                 case .upToDate:
-                    showAlert(L("已是最新版本"), String(format: L("Snoopy %@ 是目前的最新版本。"), currentVersion))
+                    self.showAlert(L("已是最新版本"), String(format: L("Snoopy %@ 是目前的最新版本。"), self.currentVersion))
                 }
             } catch {
-                showAlert(L("无法检查更新"), error.localizedDescription)
+                guard !Task.isCancelled, !self.stopped else { return }
+                self.showAlert(L("无法检查更新"), error.localizedDescription)
             }
         }
     }
@@ -169,13 +214,18 @@ final class UpdateController: NSObject {
         if userInitiated { NSApp.activate(ignoringOtherApps: true) }
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            if let installer { download(installer, of: release) } else { NSWorkspace.shared.open(release.pageURL) }
+            if let installer { download(installer, of: release) } else { openReleasePage(release.pageURL) }
         case .alertThirdButtonReturn:
             SnoopyPreferences.skippedUpdateVersion = release.tagName
-            SnoopyPreferences.defaults.synchronize()
         default:
             break
         }
+    }
+
+    /// Only open verified HTTPS URLs from the release feed.
+    private func openReleasePage(_ url: URL) {
+        let safeURL = url.scheme?.lowercased() == "https" ? url : SnoopyUpdate.releasesPageURL
+        NSWorkspace.shared.open(safeURL)
     }
 
     private static func notesView(_ notes: String) -> NSView {
@@ -258,38 +308,43 @@ final class UpdateController: NSObject {
 
     private func download(_ asset: SnoopyRelease.Asset, of release: SnoopyRelease) {
         showProgress(String(format: L("正在下载 Snoopy %@…"), release.version?.description ?? release.tagName))
+        isDownloading = true
         let relay = ProgressRelay { [weak self] fraction in
             MainActor.assumeIsolated {
-                self?.progressIndicator?.isIndeterminate = false
-                self?.progressIndicator?.doubleValue = fraction
+                guard let self, self.isDownloading else { return }
+                self.progressIndicator?.isIndeterminate = false
+                self.progressIndicator?.doubleValue = fraction
             }
         }
-        downloadTask = Task {
+        downloadTask = Task { [weak self] in
+            guard let self else { return }
             defer {
-                downloadTask = nil
-                closeProgress()
-                finish()
+                self.isDownloading = false
+                self.downloadTask = nil
+                self.closeProgress()
+                self.finish()
             }
             do {
-                let package = try await fetch(asset, version: release.tagName, relay: relay)
-                progressLabel?.stringValue = L("正在验证安装包…")
-                progressIndicator?.isIndeterminate = true
-                progressIndicator?.startAnimation(nil)
+                let package = try await self.fetch(asset, version: release.tagName, relay: relay)
+                self.isDownloading = false
+                self.progressLabel?.stringValue = L("正在验证安装包…")
+                self.progressIndicator?.isIndeterminate = true
+                self.progressIndicator?.startAnimation(nil)
                 try await Self.verify(package, asset: asset)
                 try Task.checkCancellation()
-                try await open(package)
+                try await self.open(package)
             } catch is CancellationError {
                 try? FileManager.default.removeItem(at: Self.downloadsDirectory)
             } catch {
                 try? FileManager.default.removeItem(at: Self.downloadsDirectory)
-                closeProgress()
+                self.closeProgress()
                 let alert = NSAlert()
                 alert.messageText = L("无法安装更新")
                 alert.informativeText = error.localizedDescription
                 alert.addButton(withTitle: L("确定"))
                 alert.addButton(withTitle: L("前往下载页面"))
                 NSApp.activate(ignoringOtherApps: true)
-                if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(release.pageURL) }
+                if alert.runModal() == .alertSecondButtonReturn { self.openReleasePage(release.pageURL) }
             }
         }
     }

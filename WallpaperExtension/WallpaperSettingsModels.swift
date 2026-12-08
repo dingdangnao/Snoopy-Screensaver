@@ -63,19 +63,38 @@ enum WallpaperSettingsModels {
         }
     }
 
+    private static let thumbnailLock = NSLock()
+
     /// The agent reads the picture from this URL; the extension's own
-    /// caches are readable to it.
+    /// caches are readable to it. Synchronized and replaced atomically so
+    /// concurrent XPC requests never race with WallpaperAgent reading it.
     private static func thumbnailURL() -> URL? {
         guard let source = Bundle.main.url(forResource: "ScreenSaverPreview", withExtension: "png") else { return nil }
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return source }
-        try? FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
+        thumbnailLock.lock()
+        defer { thumbnailLock.unlock() }
+        let manager = FileManager.default
+        try? manager.createDirectory(at: caches, withIntermediateDirectories: true)
         let target = caches.appendingPathComponent("snoopy-wallpaper-thumbnail.png")
+        let sourceValues = try? source.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let targetValues = try? target.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        if let sSize = sourceValues?.fileSize, let tSize = targetValues?.fileSize, sSize == tSize,
+           let sDate = sourceValues?.contentModificationDate, let tDate = targetValues?.contentModificationDate,
+           sDate == tDate {
+            return target
+        }
+        let temp = caches.appendingPathComponent(".tmp-thumbnail-\(UUID().uuidString).png")
         do {
-            try? FileManager.default.removeItem(at: target)
-            try FileManager.default.copyItem(at: source, to: target)
+            try manager.copyItem(at: source, to: temp)
+            if manager.fileExists(atPath: target.path) {
+                _ = try manager.replaceItemAt(target, withItemAt: temp)
+            } else {
+                try manager.moveItem(at: temp, to: target)
+            }
             return target
         } catch {
-            return source
+            try? manager.removeItem(at: temp)
+            return manager.fileExists(atPath: target.path) ? target : source
         }
     }
 

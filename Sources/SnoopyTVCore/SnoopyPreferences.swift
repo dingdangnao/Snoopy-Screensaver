@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import IOKit.ps
 import Security
@@ -174,20 +175,36 @@ public enum SnoopyPreferences {
         return suites?.contains(suiteName) == true ? .readOnly : .containerCopy
     }()
     static var readsUserDomainFile: Bool { sharedDomain == .containerCopy }
-    private static var userDomainCache: (signature: String, values: [String: Any])?
+    private struct FileIdentity: Equatable {
+        let device: dev_t
+        let inode: UInt64
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            device = info.st_dev
+            inode = UInt64(info.st_ino)
+            size = info.st_size
+            mtimeSec = info.st_mtimespec.tv_sec
+            mtimeNsec = info.st_mtimespec.tv_nsec
+        }
+    }
+
+    private static var userDomainCache: (path: String, identity: FileIdentity, values: [String: Any])?
 
     static func userDomainValues(at url: URL) -> [String: Any]? {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
-        let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let signature = "\(url.path)|\(modified)|\(attributes[.size] ?? "")|\(attributes[.systemFileNumber] ?? "")"
+        guard let identity = FileIdentity(url) else { return nil }
         cacheLock.lock()
         let cached = userDomainCache
         cacheLock.unlock()
-        if let cached, cached.signature == signature { return cached.values }
+        if let cached, cached.path == url.path, cached.identity == identity { return cached.values }
         guard let data = try? Data(contentsOf: url),
               let values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
         cacheLock.lock()
-        userDomainCache = (signature, values)
+        userDomainCache = (url.path, identity, values)
         cacheLock.unlock()
         return values
     }
@@ -228,10 +245,10 @@ public enum SnoopyPreferences {
         try? data.write(to: file, options: .atomic)
     }
 
-    private static func storedBool(_ key: String) -> Bool {
-        let value = storedValue(forKey: key)
+    private static func storedBool(_ key: String, default defaultValue: Bool = false) -> Bool {
+        guard let value = storedValue(forKey: key) else { return defaultValue }
         if let string = value as? String { return (string as NSString).boolValue }
-        return (value as? NSNumber)?.boolValue ?? false
+        return (value as? NSNumber)?.boolValue ?? defaultValue
     }
     private static func storedString(_ key: String) -> String? { storedValue(forKey: key) as? String }
     private static func storedInteger(_ key: String) -> Int {
@@ -241,7 +258,7 @@ public enum SnoopyPreferences {
     }
 
     public static var menuBarIconVisible: Bool {
-        get { storedValue(forKey: "SnoopyMenuBarIconVisible") == nil || storedBool("SnoopyMenuBarIconVisible") }
+        get { storedBool("SnoopyMenuBarIconVisible", default: true) }
         set { defaults.set(newValue, forKey: "SnoopyMenuBarIconVisible") }
     }
     public static var wallpaperEnabled: Bool {
@@ -250,7 +267,7 @@ public enum SnoopyPreferences {
     }
     /// On by default: sound needs it as soon as there are several displays.
     public static var unifiedDisplaysEnabled: Bool {
-        get { storedValue(forKey: unifiedDisplaysEnabledKey) == nil || storedBool(unifiedDisplaysEnabledKey) }
+        get { storedBool(unifiedDisplaysEnabledKey, default: true) }
         set { defaults.set(newValue, forKey: unifiedDisplaysEnabledKey) }
     }
     /// Displays showing different scenes have no single right soundtrack, so
@@ -309,17 +326,19 @@ public enum SnoopyPreferences {
     /// On battery (or in Low Power Mode) the wallpaper shows still scenes
     /// that change now and then instead of animation. On by default.
     public static var wallpaperPowerSavingOnBattery: Bool {
-        get { storedValue(forKey: "SnoopyWallpaperPowerSavingOnBattery") == nil
-            || storedBool("SnoopyWallpaperPowerSavingOnBattery") }
+        get { storedBool("SnoopyWallpaperPowerSavingOnBattery", default: true) }
         set { defaults.set(newValue, forKey: "SnoopyWallpaperPowerSavingOnBattery") }
     }
-    public static var hasInternalBattery: Bool {
-        if let assumed = ProcessInfo.processInfo.environment["SNOOPY_ASSUME_INTERNAL_BATTERY"] { return assumed == "1" }
+    private static let hardwareHasInternalBattery: Bool = {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return true }
         return includesInternalBattery(sources.compactMap {
             IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any]
         })
+    }()
+    public static var hasInternalBattery: Bool {
+        if let assumed = ProcessInfo.processInfo.environment["SNOOPY_ASSUME_INTERNAL_BATTERY"] { return assumed == "1" }
+        return hardwareHasInternalBattery
     }
     static func includesInternalBattery(_ powerSources: [[String: Any]]) -> Bool {
         powerSources.contains { $0[kIOPSTypeKey] as? String == kIOPSInternalBatteryType }
@@ -349,14 +368,20 @@ public enum SnoopyPreferences {
     }
     public static var weatherEnabled: Bool {
         get {
-            if storedValue(forKey: weatherEnabledKey) != nil { return storedBool(weatherEnabledKey) }
+            if let value = storedValue(forKey: weatherEnabledKey) {
+                if let string = value as? String { return (string as NSString).boolValue }
+                return (value as? NSNumber)?.boolValue ?? false
+            }
             return !(storedString(cityNameKey) ?? "").isEmpty
         }
         set { defaults.set(newValue, forKey: weatherEnabledKey) }
     }
     public static var weatherAutoLocation: Bool {
         get {
-            if storedValue(forKey: "SnoopyWeatherAutoLocation") != nil { return storedBool("SnoopyWeatherAutoLocation") }
+            if let value = storedValue(forKey: "SnoopyWeatherAutoLocation") {
+                if let string = value as? String { return (string as NSString).boolValue }
+                return (value as? NSNumber)?.boolValue ?? false
+            }
             return (storedString(cityNameKey) ?? "").isEmpty
         }
         set { defaults.set(newValue, forKey: "SnoopyWeatherAutoLocation") }
@@ -435,28 +460,25 @@ public enum SnoopyPreferences {
         if !weatherAutoLocation { defaults.set(weatherLocation.name, forKey: cityNameKey) }
     }
     private struct CachedValue {
-        let signature: String
+        let identity: FileIdentity
         let value: Any?
     }
     private static let cacheLock = NSLock()
     private static var cachedValues: [String: CachedValue] = [:]
     private static func readCache<T: Decodable>(_ file: String, legacyKey: String) -> T? {
         let url = weatherCacheDirectory.appendingPathComponent(file)
-        if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-           let modified = attributes[.modificationDate] as? Date,
-           let size = attributes[.size] as? NSNumber {
-            let signature = "\(modified.timeIntervalSince1970)|\(size)|\(attributes[.systemFileNumber] ?? "")"
+        if let identity = FileIdentity(url) {
             cacheLock.lock()
             let cached = cachedValues[url.path]
             cacheLock.unlock()
-            if let cached, cached.signature == signature {
+            if let cached, cached.identity == identity {
                 if let value = cached.value as? T { return value }
                 return (storedValue(forKey: legacyKey) as? Data).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
             }
             let value = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
             cacheLock.lock()
             if cachedValues.count > 4 { cachedValues.removeAll() }
-            cachedValues[url.path] = CachedValue(signature: signature, value: value)
+            cachedValues[url.path] = CachedValue(identity: identity, value: value)
             cacheLock.unlock()
             if let value { return value }
         }
@@ -469,9 +491,23 @@ public enum SnoopyPreferences {
             try FileManager.default.createDirectory(at: weatherCacheDirectory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             let url = weatherCacheDirectory.appendingPathComponent(file)
-            try data.write(to: url, options: .atomic)
+            // Write privately into a 0o600 temp file before renaming so the
+            // cache file is never briefly world-readable under default umask.
+            let temporary = weatherCacheDirectory.appendingPathComponent(".tmp-" + UUID().uuidString)
+            let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+            guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            var renamed = false
+            defer {
+                try? handle.close()
+                if !renamed { try? FileManager.default.removeItem(at: temporary) }
+            }
+            try handle.write(contentsOf: data)
+            guard rename(temporary.path, url.path) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            renamed = true
             cacheLock.lock(); cachedValues.removeValue(forKey: url.path); cacheLock.unlock()
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             defaults.removeObject(forKey: legacyKey)
         } catch {
             // Older sandboxed hosts can still retain a cache in their suite.
@@ -502,15 +538,25 @@ public enum SystemWallpaperStore {
             (value as? [String: Any])?.compactMapValues { $0 as? [String: Any] } ?? [:]
         }
         var result = Slots()
-        for display in wanted {
+        for display in wanted.sorted() {
             // From the most general to the most specific; a tie goes to the
-            // more specific one.
+            // more specific one, with deterministic key ordering across launches.
             var candidates: [[String: Any]] = []
             if let all = store["AllSpacesAndDisplays"] as? [String: Any] { candidates.append(all) }
-            candidates += sections(store["Displays"]).filter { $0.key.uppercased() == display }.map(\.value)
-            for space in sections(store["Spaces"]).values {
-                if let defaults = space["Default"] as? [String: Any] { candidates.append(defaults) }
-                candidates += sections(space["Displays"]).filter { $0.key.uppercased() == display }.map(\.value)
+            let globalDisplays = sections(store["Displays"])
+            for key in globalDisplays.keys.sorted() where key.uppercased() == display {
+                if let section = globalDisplays[key] { candidates.append(section) }
+            }
+            let spaces = sections(store["Spaces"])
+            let sortedSpaceKeys = spaces.keys.sorted()
+            for spaceKey in sortedSpaceKeys {
+                if let defaults = spaces[spaceKey]?["Default"] as? [String: Any] { candidates.append(defaults) }
+            }
+            for spaceKey in sortedSpaceKeys {
+                let spaceDisplays = sections(spaces[spaceKey]?["Displays"])
+                for key in spaceDisplays.keys.sorted() where key.uppercased() == display {
+                    if let section = spaceDisplays[key] { candidates.append(section) }
+                }
             }
             var desktop: ([String: Any], Date)?
             var idle: ([String: Any], Date)?

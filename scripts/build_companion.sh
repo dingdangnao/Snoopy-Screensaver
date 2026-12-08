@@ -6,26 +6,30 @@ DEST="${1:?usage: build_companion.sh /path/SnoopyCompanion.app}"
 WORK="$ROOT/.build-companion"
 mkdir -p "$WORK" "$DEST/Contents/MacOS" "$DEST/Contents/Resources"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
+SWIFTC_VERSION="$(xcrun swiftc --version | head -n 1)"
 SOURCES=("$ROOT"/Sources/SnoopyTVCore/*.swift "$ROOT"/App/*.swift "$ROOT/ScreenSaver/CompanionBridge.swift")
+DIGEST="$( { shasum -a 256 "${SOURCES[@]}" "$ROOT/App/Info.plist" "$0"; printf '%s\n%s\n' "$SDK" "$SWIFTC_VERSION"; } | shasum -a 256 | cut -d ' ' -f 1)"
 # Older macOS kernels refuse to launch a third-party arm64e executable;
 # the saver carries a matching arm64 slice for this process to load.
-TARGET_ARCHS="${SNOOPY_COMPANION_ARCHS:-arm64 x86_64}"
+read -ra TARGET_ARCHS <<< "${SNOOPY_COMPANION_ARCHS:-arm64 x86_64}"
+[ "${#TARGET_ARCHS[@]}" -gt 0 ] || { echo 'SNOOPY_COMPANION_ARCHS must not be empty' >&2; exit 2; }
 BINARIES=()
-for TARGET_ARCH in $TARGET_ARCHS; do
+for TARGET_ARCH in "${TARGET_ARCHS[@]}"; do
   BINARY="$WORK/SnoopyCompanion-$TARGET_ARCH"
   STAMP="$WORK/$TARGET_ARCH.inputs"
-  DIGEST="$( { shasum -a 256 "${SOURCES[@]}" "$ROOT/App/Info.plist" "$0"; printf '%s\n' "$SDK"; } | shasum -a 256 | cut -d ' ' -f 1)"
   if [ ! -f "$BINARY" ] || [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$DIGEST" ]; then
     xcrun swiftc -O -swift-version 5 -module-name SnoopyCompanion \
       -target "$TARGET_ARCH-apple-macos14.0" -sdk "$SDK" \
       -module-cache-path "$WORK/ModuleCache-$TARGET_ARCH" \
       -framework AppKit -framework AVFoundation -framework ScreenSaver \
-      -framework CoreLocation -framework Security -framework ServiceManagement -framework IOKit \
+      -framework CoreLocation -framework Network -framework Security -framework ServiceManagement -framework IOKit \
       "${SOURCES[@]}" -o "$BINARY"
     printf '%s\n' "$DIGEST" > "$STAMP"
   fi
   BINARIES+=("$BINARY")
 done
+rm -rf "$DEST"
+mkdir -p "$DEST/Contents/MacOS" "$DEST/Contents/Resources"
 if [ "${#BINARIES[@]}" -eq 1 ]; then
   cp "${BINARIES[0]}" "$DEST/Contents/MacOS/SnoopyCompanion"
 else

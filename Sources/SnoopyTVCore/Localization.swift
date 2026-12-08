@@ -115,13 +115,70 @@ public struct SnoopyLocalizedMessage: Codable, Equatable, Sendable, ExpressibleB
     func rendered(_ translate: (String) -> String) -> String {
         let format = translate(key)
         guard !arguments.isEmpty else { return format }
-        return String(format: format, arguments: arguments.map { argument -> CVarArg in
+        let values = arguments.map { argument -> String in
             switch argument {
             case .text(let text): return text
             case .message(let message): return message.rendered(translate)
             case .time(let date): return DateFormatter.localizedString(from: date, dateStyle: .none, timeStyle: .short)
             }
-        })
+        }
+        return Self.substituteFormat(format, arguments: values)
+    }
+
+    /// Safe pure-Swift `%@`, `%N$@`, and `%%` substitution. Avoids C-varargs
+    /// `String(format:arguments:)` crashes when a persisted or translated
+    /// string contains unexpected specifiers or too few arguments.
+    private static func substituteFormat(_ format: String, arguments: [String]) -> String {
+        var result = ""
+        result.reserveCapacity(format.count + arguments.reduce(0) { $0 + $1.count })
+        var index = format.startIndex
+        var nextSequential = 0
+        while index < format.endIndex {
+            let ch = format[index]
+            guard ch == "%" else {
+                result.append(ch)
+                index = format.index(after: index)
+                continue
+            }
+            let afterPercent = format.index(after: index)
+            guard afterPercent < format.endIndex else {
+                result.append("%")
+                break
+            }
+            let next = format[afterPercent]
+            if next == "%" {
+                result.append("%")
+                index = format.index(after: afterPercent)
+            } else if next == "@" {
+                if nextSequential < arguments.count {
+                    result.append(arguments[nextSequential])
+                    nextSequential += 1
+                } else {
+                    result.append("%@")
+                }
+                index = format.index(after: afterPercent)
+            } else if next.isASCII && next.isNumber {
+                var cursor = afterPercent
+                while cursor < format.endIndex, format[cursor].isASCII, format[cursor].isNumber {
+                    cursor = format.index(after: cursor)
+                }
+                if cursor < format.endIndex, format[cursor] == "$",
+                   case let afterDollar = format.index(after: cursor),
+                   afterDollar < format.endIndex, format[afterDollar] == "@",
+                   let position = Int(format[afterPercent..<cursor]),
+                   position >= 1, position <= arguments.count {
+                    result.append(arguments[position - 1])
+                    index = format.index(after: afterDollar)
+                } else {
+                    result.append("%")
+                    index = afterPercent
+                }
+            } else {
+                result.append("%")
+                index = afterPercent
+            }
+        }
+        return result
     }
 }
 

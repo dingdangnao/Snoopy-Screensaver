@@ -22,7 +22,7 @@
 
 A macOS adaptation of the Snoopy screen saver from Apple TV, with an optional live desktop wallpaper and weather-aware scenes.
 
-**2.0 Beta** adds a settings app, a live desktop wallpaper, weather and location settings, and the sound of the tvOS 27.3 Beta 3 assets; on macOS 26 Snoopy can also be your system wallpaper.
+**2.0** adds a settings app, a live desktop wallpaper, weather and location settings, and the sound of the tvOS 27.3 Beta 3 assets; on macOS 26 Snoopy can also be your system wallpaper.
 
 > This is an unofficial project and is not affiliated with Apple, Peanuts Worldwide, or any other relevant rights holders.
 

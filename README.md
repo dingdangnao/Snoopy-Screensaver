@@ -1,6 +1,6 @@
 <p align="center">
   <img
-    src="https://cloud.dingdangnao.com/260712/d2ea199a-1322-4921-9015-829fb8c594d2.png"
+    src="docs/header-gifs/SS002-Yellow.gif"
     alt="Snoopy Screensaver Preview"
     width="600"
   />

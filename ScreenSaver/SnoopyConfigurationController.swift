@@ -558,6 +558,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
     private var weatherWrites: Task<Void, Never>?
     private var contentStack: NSStackView?
     private var headerHeight: NSLayoutConstraint?
+    private var headerArtwork: NSImageView?
+    private var headerArtworkName: String?
+    /// Set when the window closes; the next opening picks a new header.
+    private var headerNeedsShuffle = false
     private var credentialQueryGeneration = 0
     private var credentialCheckTask: Task<Void, Never>?
     private var generalSection: NSView!
@@ -692,13 +696,39 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         ])
         return card
     }
+    /// Looping header GIFs (switcher-scene loops on palette colours with halftone).
+    /// December adds the four Christmas ones to the two regular ones.
+    static func headerArtworkName(on date: Date = Date(), avoiding previous: String? = nil) -> String {
+        let regular = ["SS001-Yellow", "SS002-Yellow"]
+        let christmas = ["SS003-Green", "SS003-Tan", "SS003-Red", "SS003-Purple"]
+        let names = Calendar.current.component(.month, from: date) == 12 ? regular + christmas : regular
+        let fresh = names.filter { $0 != previous }
+        return (fresh.isEmpty ? names : fresh).randomElement()!
+    }
+    private static let sourceResources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Resources")
+    private static func headerArtwork(named name: String) -> NSImage? {
+        let bundled = Bundle(for: Self.self).url(forResource: name, withExtension: "gif", subdirectory: "SettingsHeaders")
+        return NSImage(contentsOf: bundled ?? sourceResources.appendingPathComponent("SettingsHeaders/\(name).gif"))
+    }
+    /// A different header each time the window is opened again.
+    private func shuffleHeaderArtwork() {
+        guard let headerArtwork else { return }
+        let name = Self.headerArtworkName(avoiding: headerArtworkName)
+        guard let image = Self.headerArtwork(named: name) else { return }
+        headerArtworkName = name
+        headerArtwork.image = image
+        headerArtwork.animates = true
+    }
     private func buildHeader() -> NSView {
-        let bundledImage = Bundle(for: Self.self).url(forResource: "SettingsHeader", withExtension: "png")
-        let sourceImage = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Resources/SettingsHeader.png")
-        let image = NSImage(contentsOf: bundledImage ?? sourceImage)
+        let headerName = Self.headerArtworkName()
+        headerArtworkName = headerName
+        let sourceResources = Self.sourceResources
+        let image = Self.headerArtwork(named: headerName)
         let artwork = NSImageView(image: image ?? NSImage())
         artwork.imageScaling = .scaleProportionallyUpOrDown
+        artwork.animates = true
+        headerArtwork = artwork
         artwork.setAccessibilityLabel("Snoopy")
         artwork.wantsLayer = true
         artwork.layer?.cornerRadius = 10
@@ -706,7 +736,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         let title = NSTextField(labelWithString: "Snoopy Screen Saver")
         title.identifier = NSUserInterfaceItemIdentifier("settings.productName")
         title.font = .systemFont(ofSize: 18, weight: .semibold)
-        let sourceInfo = sourceImage.deletingLastPathComponent().deletingLastPathComponent()
+        let sourceInfo = sourceResources.deletingLastPathComponent()
             .appendingPathComponent("App/Info.plist")
         // The source plist is only for unbundled builds; an installed saver has its own version.
         let versionString = Bundle(for: Self.self).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -718,7 +748,7 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         version.font = .systemFont(ofSize: 12)
         version.textColor = .secondaryLabelColor
         let bundledMark = Bundle(for: Self.self).url(forResource: "GitHub", withExtension: "svg")
-        let sourceMark = sourceImage.deletingLastPathComponent().appendingPathComponent("Icons/GitHub.svg")
+        let sourceMark = sourceResources.appendingPathComponent("Icons/GitHub.svg")
         let mark = NSImage(contentsOf: bundledMark ?? sourceMark) ?? NSImage()
         mark.size = NSSize(width: 14, height: 14)
         mark.isTemplate = true
@@ -1007,6 +1037,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         assetRetryTimer = timer
     }
     func windowDidBecomeKey(_ notification: Notification) {
+        if headerNeedsShuffle, notification.object as? NSWindow === panel {
+            headerNeedsShuffle = false
+            shuffleHeaderArtwork()
+        }
         refreshAssetAvailability()
         updateKeyPlaceholder()
         // A new installation starts with the system wallpaper.
@@ -1616,6 +1650,9 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
         credentialQueryGeneration += 1
         credentialCheckTask?.cancel(); credentialCheckTask = nil
         pendingVolumePost?.cancel(); pendingVolumePost = nil
+        // No GIF decoding while the window is hidden.
+        headerArtwork?.animates = false
+        headerNeedsShuffle = true
         if let stateObserver { DistributedNotificationCenter.default().removeObserver(stateObserver); self.stateObserver = nil }
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver); self.screenObserver = nil }
         SnoopyCompanionBridge.setUsage(id: usageID, active: false, kind: "settings")

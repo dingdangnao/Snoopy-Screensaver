@@ -34,7 +34,7 @@
 		A032 /* CompanionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B035 /* CompanionBridge.swift */; };
 		A033 /* SharedDisplayCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B036 /* SharedDisplayCoordinator.swift */; };
 		A042 /* UpdateSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B060 /* UpdateSupport.swift */; };
-		A034 /* SettingsHeader.png in Resources */ = {isa = PBXBuildFile; fileRef = B037 /* SettingsHeader.png */; };
+		A034 /* SettingsHeaders in Resources */ = {isa = PBXBuildFile; fileRef = B037 /* SettingsHeaders */; };
 		A035 /* GitHub.svg in Resources */ = {isa = PBXBuildFile; fileRef = B038 /* GitHub.svg */; };
 		A036 /* GitHub-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = B039 /* GitHub-LICENSE.txt */; };
 		A037 /* AudioSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B040 /* AudioSupport.swift */; };
@@ -75,7 +75,7 @@
 		B035 /* CompanionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionBridge.swift; sourceTree = "<group>"; };
 		B036 /* SharedDisplayCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedDisplayCoordinator.swift; sourceTree = "<group>"; };
 		B060 /* UpdateSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateSupport.swift; sourceTree = "<group>"; };
-		B037 /* SettingsHeader.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = SettingsHeader.png; sourceTree = "<group>"; };
+		B037 /* SettingsHeaders */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SettingsHeaders; sourceTree = "<group>"; };
 		B038 /* GitHub.svg */ = {isa = PBXFileReference; lastKnownFileType = image.svg; path = Icons/GitHub.svg; sourceTree = "<group>"; };
 		B039 /* GitHub-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Icons/GitHub-LICENSE.txt; sourceTree = "<group>"; };
 		B040 /* AudioSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSupport.swift; sourceTree = "<group>"; };
@@ -181,7 +181,7 @@
 				B023 /* ScreenSaverPreview.png */,
 				B024 /* halftone_pattern.png */,
 				B026 /* Assets.xcassets */,
-				B037 /* SettingsHeader.png */,
+				B037 /* SettingsHeaders */,
 				B038 /* GitHub.svg */,
 				B039 /* GitHub-LICENSE.txt */,
 				B043 /* Localizable.strings */,
@@ -256,7 +256,7 @@
 				A019 /* ScreenSaverPreview.png in Resources */,
 				A020 /* halftone_pattern.png in Resources */,
 				A023 /* Assets.xcassets in Resources */,
-				A034 /* SettingsHeader.png in Resources */,
+				A034 /* SettingsHeaders in Resources */,
 				A035 /* GitHub.svg in Resources */,
 				A036 /* GitHub-LICENSE.txt in Resources */,
 				A040 /* Localizable.strings in Resources */,

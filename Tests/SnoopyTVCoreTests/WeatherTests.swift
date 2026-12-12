@@ -196,6 +196,21 @@ final class WeatherHTTPTests: XCTestCase {
         let snapshot = try await client().fetch(location: location, provider: .caiyun, apiKey: "fixture-key")
         XCTAssertEqual(snapshot.conditions, ["clear", "sunny"])
     }
+    func testCaiyunAcceptsBase64PaddedToken() async throws {
+        WeatherURLProtocol.responder = { request in
+            guard request.url?.path.hasPrefix("/v2.6/Zml4dHVyZQ==/") == true else { return (400, [:], Data()) }
+            return (200, [:], Data("{\"status\":\"ok\",\"result\":{\"realtime\":{\"status\":\"ok\",\"skycon\":\"CLEAR_DAY\"}}}".utf8))
+        }
+        let snapshot = try await client().fetch(location: location, provider: .caiyun, apiKey: "Zml4dHVyZQ==")
+        XCTAssertEqual(snapshot.conditions, ["clear", "sunny"])
+    }
+    func testCaiyunRejectsTokenThatWouldLeaveThePath() async throws {
+        WeatherURLProtocol.responder = { _ in (200, [:], Data()) }
+        for token in ["a/b", "a?b", "a#b", "a%2Fb"] {
+            do { _ = try await client().fetch(location: location, provider: .caiyun, apiKey: token); XCTFail("Expected \(token) to be rejected") }
+            catch let error as SnoopyWeatherError { guard case .authorization = error else { return XCTFail("\(error)") } }
+        }
+    }
     func testQWeatherHostFailureShowsOnlyKnownReason() async throws {
         WeatherURLProtocol.responder = { _ in
             (403, [:], Data("{\"error\":{\"type\":\"https://dev.qweather.com/docs/resource/error-code/#invalid-host\",\"detail\":\"private-api-key\"}}".utf8))

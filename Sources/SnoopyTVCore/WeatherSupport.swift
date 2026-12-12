@@ -200,8 +200,9 @@ public struct SnoopyWeatherClient: Sendable {
                 "timezone": "auto", "forecast_days": "1"
             ]))
         case .caiyun:
-            // The token is a path segment, so reserved URL characters are disallowed.
-            guard key.rangeOfCharacter(from: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-.")).inverted) == nil else { throw SnoopyWeatherError.authorization }
+            // The token is a path segment, so characters that would end or escape it
+            // (`/`, `?`, `#`, `%`) are disallowed; `=` is Base64 padding and valid there.
+            guard key.rangeOfCharacter(from: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-.=")).inverted) == nil else { throw SnoopyWeatherError.authorization }
             // Match the documented combined-endpoint day/hour pair. Although
             // each range allows 1, the live service rejects the 1-day/1-hour pair.
             current = try await request(url("https://api.caiyunapp.com/v2.6/\(key)/\(lon),\(lat)/weather",

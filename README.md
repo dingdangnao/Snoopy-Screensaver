@@ -57,7 +57,7 @@ For a first installation, download the latest `.pkg` installer and the full asse
 
 <br>
 
-> **Already using asset pack 1.0.41?** To update your assets, download only `Snoopy-AssetPack-Update-1.0.41-to-1.0.42.zip`, unzip it and follow the instructions in `Update-Notes`.
+> ⚠️ **Already have an asset pack installed?** To update your assets, download only `Snoopy-AssetPack-Update-1.0.41-to-1.0.42.zip`, unzip it and follow the instructions in `Update-Notes`.
 
 <br>
 

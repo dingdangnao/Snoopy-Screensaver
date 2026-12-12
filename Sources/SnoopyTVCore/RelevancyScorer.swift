@@ -25,6 +25,22 @@ public struct RelevancyScorer: Sendable {
                 self.routines = context.routineConditions
             }
         }
+
+        /// The New Year's Eve midnight cue refers to the end of Dec 31.
+        /// Scope this interpretation to that combination of authored tags.
+        /// Ordinary midnight actions still use the first minutes of the day.
+        func forScene(_ asset: AssetRecord) -> ContextLookup {
+            guard asset.kind == "activeScene", context.calendarEvents.contains("newYearsEve"),
+                  RelevancyScorer().groupTags(asset).isSuperset(of: ["calendar:newYearsEve", "hourlyEvent:midnight"])
+            else { return self }
+            var adjusted = context
+            adjusted.hourlyEvents.remove("midnight")
+            if context.hourlyEvents.contains("beforeMidnight") {
+                adjusted.hourlyEvents.insert("midnight")
+                adjusted.timeOfDay = "lateNight"
+            }
+            return ContextLookup(adjusted)
+        }
     }
 
     internal struct Evaluation: Sendable {
@@ -47,6 +63,7 @@ public struct RelevancyScorer: Sendable {
     }
 
     internal func relevanceScore(_ asset: AssetRecord, lookup: ContextLookup) -> Int? {
+        let lookup = lookup.forScene(asset)
         guard asset.integrity?.valid != false else { return nil }
         guard dependenciesMatch(asset, lookup: lookup) else { return nil }
         guard exclusionsMatch(asset, lookup: lookup) else { return nil }
@@ -112,6 +129,7 @@ public struct RelevancyScorer: Sendable {
         _ asset: AssetRecord, category: RelevancyCategory, lookup: ContextLookup,
         yesterdaysWeather: Set<String>?, collectTags: Bool = true
     ) -> Evaluation? {
+        let lookup = lookup.forScene(asset)
         guard asset.integrity?.valid != false,
               dependenciesMatch(asset, lookup: lookup),
               exclusionsMatch(asset, lookup: lookup) else { return nil }
@@ -237,7 +255,7 @@ public struct RelevancyScorer: Sendable {
     /// `spring`/`summer` + `morning`/`afternoon` bed needs one match of each
     /// kind, plus the location dependency on the mounted IdleScene.
     public func matchesEveryKind(_ asset: AssetRecord, context: SelectionContext) -> Bool {
-        let lookup = ContextLookup(context)
+        let lookup = ContextLookup(context).forScene(asset)
         guard asset.integrity?.valid != false,
               dependenciesMatch(asset, lookup: lookup),
               exclusionsMatch(asset, lookup: lookup) else { return false }

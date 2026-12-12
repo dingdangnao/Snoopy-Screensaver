@@ -288,6 +288,55 @@ final class AudioTests: XCTestCase {
 
     // MARK: Installed generation
 
+    func testSeasonalReplacementAndSoundFollowTheSameWindow() throws {
+        let winter = BundleRecord(name: newBundle,
+                                  activeDateRange: DateRange(startDate: "12-20", endDate: "01-02"),
+                                  compatibilityVersion: CompatibilityVersionRecord(major: 4))
+        let records = [video("fireworks", in: oldBundle, kind: "activeScene"),
+                       video("fireworks", in: newBundle, kind: "activeScene"),
+                       spriteAudio(for: "fireworks", in: newBundle, clips: [("fireworks_Loop", ["new.m4a"])])]
+        try temporary { root in
+            let store = try AssetStore(indexURL: pack(records, bundles: [winter, BundleRecord(name: oldBundle)], in: root))
+            for (day, inSeason) in [(date(12, 19), false), (date(12, 20), true), (date(1, 1, year: 2027), true),
+                                    (date(1, 2, year: 2027), false), (date(7, 4, year: 2027), false)] {
+                let assets = store.eligible(store.index.assets, on: day, calendar: utc)
+                let selected = store.eligible(store.activeScenes(), on: day, calendar: utc)
+                XCTAssertEqual(selected.compactMap(\.bundle), [inSeason ? newBundle : oldBundle])
+                XCTAssertEqual(PlaybackGraph(assets: assets).assetsByID["fireworks"]?.bundle, selected.first?.bundle)
+                let sound = SpriteAudioCatalog(store: store, assets: assets)
+                XCTAssertEqual(sound.variants(assetID: "fireworks", spriteBaseName: "fireworks_Loop").map(\.lastPathComponent),
+                               inSeason ? ["new.m4a"] : [])
+            }
+        }
+    }
+
+    func testCustomSeasonUsesPackMetadataAndLocalDate() throws {
+        try temporary { root in
+            let record = AssetRecord(id: "holiday", bundle: newBundle, relativePath: newBundle + "/holiday.icasset",
+                                     metadataType: "relevancyCustomNotableDate")
+            let url = try pack([record], in: root)
+            let rule: [String: Any] = [
+                "eventCategory": "season", "validRegions": [String](),
+                "startDate": ["absolute": ["components": ["month": 12, "day": 23]]],
+                "endDate": ["absolute": ["components": ["month": 1, "day": 2]]]
+            ]
+            let plist = ["relevancyCustomNotableDate": ["_0": rule]]
+            let file = root.appendingPathComponent("SnoopyAssets/" + record.assetPath + "/metadata.icmetadata")
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: file)
+            let store = try AssetStore(indexURL: url)
+            var tokyo = Calendar(identifier: .japanese)
+            tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+            let evening = date(12, 22, hour: 18)
+            XCTAssertEqual(store.customEvents(on: evening, calendar: tokyo), ["holiday"])
+            XCTAssertTrue(store.customEvents(on: evening, calendar: utc).isEmpty)
+            XCTAssertEqual(store.customEvents(on: date(1, 1), calendar: utc), ["holiday"])
+            XCTAssertTrue(store.customEvents(on: date(1, 2), calendar: utc).isEmpty)
+            try Data("broken".utf8).write(to: file)
+            let broken = try AssetStore(indexURL: url)
+            XCTAssertTrue(broken.customEvents(on: date(1, 1), calendar: utc).isEmpty)
+        }
+    }
+
     func testBothGenerationsInstalledPreferNewestCopyOfSharedIDs() throws {
         try temporary { root in
             let store = try AssetStore(indexURL: pack(mixedRecords, in: root))

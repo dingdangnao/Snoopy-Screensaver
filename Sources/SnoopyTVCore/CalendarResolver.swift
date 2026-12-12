@@ -148,6 +148,7 @@ public enum SnoopyCalendarResolver {
         let minute = components.minute ?? 0
         if minute <= 5 || minute >= 55 { events.insert("onTheHour") }
         if hour == 0 && minute < 15 { events.insert("midnight") }
+        if hour == 23 && minute >= 45 { events.insert("beforeMidnight") }
         if hour == 12 && minute < 15 { events.insert("midday") }
         let currentHours = Double(hour) + Double(minute) / 60 + Double(components.second ?? 0) / 3600
         // Compare circular time-of-day distance (within 15 min) so a cached

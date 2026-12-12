@@ -467,18 +467,20 @@ final class SelectionTests: XCTestCase {
                                 uniquingKeysWith: { first, _ in first })
         let generation: (AssetRecord) -> Int = { $0.bundle.flatMap { majors[$0] } ?? 1 }
         let newest = Dictionary(index.assets.map { ($0.id, generation($0)) }, uniquingKeysWith: max)
-        let inventories: [(name: String, assets: [AssetRecord], expected: (additional: Int, moments: Int))] = [
+        // The catalog grows independently of app releases. Keep a minimum
+        // inventory and verify the pose edges of every additional record.
+        let inventories: [(name: String, assets: [AssetRecord], minimum: (additional: Int, moments: Int))] = [
             ("silent", index.assets.filter { generation($0) == 1 }, (31, 42)),
-            ("sound", index.assets.filter { generation($0) == 4 }, (18, 19)),
-            ("merged", index.assets.filter { generation($0) == newest[$0.id] }, (33, 46)),
+            ("sound", index.assets.filter { generation($0) == 4 }, (31, 46)),
+            ("merged", index.assets.filter { generation($0) == newest[$0.id] }, (36, 57)),
         ]
-        for (name, assets, expected) in inventories {
+        for (name, assets, minimum) in inventories {
             let additional = assets.filter { $0.kind == "characterAdditionalPose" }
             let moments = assets.filter { $0.kind == "characterMoment" }
             let bridges = assets.filter { $0.kind == "characterPoseTransition" }
             let reactions = assets.filter { $0.kind == "characterReactionTransitionPose" }
-            XCTAssertEqual(additional.count, expected.additional, name)
-            XCTAssertEqual(moments.count, expected.moments, name)
+            XCTAssertGreaterThanOrEqual(additional.count, minimum.additional, name)
+            XCTAssertGreaterThanOrEqual(moments.count, minimum.moments, name)
             XCTAssertEqual(bridges.count, 12, name)
             XCTAssertEqual(reactions.count, 8, name)
 
@@ -1142,6 +1144,57 @@ final class RelevancyEngineTests: XCTestCase {
         // Within its own category the group lasts half an hour.
         let afterHalfHour = SelectionContext(date: now.addingTimeInterval(1900), routine: "lunch")
         XCTAssertEqual(pick([other, generic], pool: "visitors", context: afterHalfHour, memory: memory, random: 0), "lunchB")
+    }
+
+    func testHolidayMovieAllowsMatchingBackdropButRoomsStillHaveCooldown() {
+        let tags = [calendar("christmasSeason"), calendar("christmasMonth")]
+        let movie = item("movie", kind: "activeScene", info: tags)
+        let room = item("room", info: tags)
+        var memory = SelectionMemory()
+        RelevancyEngine.record(movie, pool: "activeVideos", at: now, memory: &memory, recentLimit: 5)
+        let context = SelectionContext(date: now.addingTimeInterval(35), calendarEvents: ["christmasSeason", "christmasMonth"])
+        XCTAssertEqual(pick([room, item("plain")], context: context, memory: memory), "room")
+        RelevancyEngine.record(room, pool: "idle", at: context.date, memory: &memory, recentLimit: 5)
+        XCTAssertEqual(pick([item("other", info: tags), item("plain")], context: context, memory: memory), "plain")
+        XCTAssertEqual(RelevancyBoosts.CalendarEventCategory(event: "christmasMonth"), .season)
+        XCTAssertEqual(RelevancyBoosts.CalendarEventCategory(event: "halloweenWeek"), .season)
+    }
+
+    func testCountdownAndNewYearVariantUseLocalMidnightAndShareHistory() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let index = try JSONDecoder().decode(
+            AssetIndex.self, from: Data(contentsOf: root.appendingPathComponent("Resources/asset-index.json")))
+        func scene(_ id: String) throws -> AssetRecord {
+            try XCTUnwrap(index.assets.first { $0.id == id && $0.bundle?.hasPrefix("BDL_") == true })
+        }
+        let countdown = try scene("104_AS053"), newYear = try scene("104_AS053_A1")
+        let fireworks = try scene("104_AS057")
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Singapore")!
+        let midnight = cal.date(from: DateComponents(year: 2027, month: 1, day: 1))!
+        func context(_ minutes: Int) -> SelectionContext {
+            let date = midnight.addingTimeInterval(TimeInterval(minutes * 60))
+            return SelectionContext(
+                date: date, timeOfDay: SnoopyCalendarResolver.timeOfDay(for: date, sunrise: nil, sunset: nil, calendar: cal),
+                calendarEvents: SnoopyCalendarResolver.events(for: date, calendar: cal),
+                hourlyEvents: SnoopyCalendarResolver.hourlyEvents(for: date, sunrise: nil, sunset: nil, calendar: cal))
+        }
+        for minutes in [-1440, -16, -15, -1, 0, 14, 419, 420] {
+            let ctx = context(minutes)
+            let inWindow = (-15..<0).contains(minutes)
+            XCTAssertEqual(RelevancyScorer().relevanceScore(countdown, context: ctx) != nil, inWindow)
+            XCTAssertEqual(pick([countdown], context: ctx) != nil, inWindow)
+            XCTAssertEqual(pick([newYear], context: ctx) != nil, (0..<420).contains(minutes))
+        }
+        XCTAssertTrue(context(-1440).hourlyEvents.contains("midnight"))
+        XCTAssertFalse(context(-1).hourlyEvents.contains("midnight"))
+        var memory = SelectionMemory()
+        let plain = item("plain", kind: "activeScene")
+        RelevancyEngine.record(fireworks, pool: "activeVideos", at: context(-16).date, memory: &memory, recentLimit: 5)
+        XCTAssertEqual(pick([plain, countdown], pool: "activeVideos", context: context(-15), memory: memory), countdown.id)
+        RelevancyEngine.record(countdown, pool: "activeVideos", at: context(-1).date, memory: &memory, recentLimit: 5)
+        XCTAssertEqual(pick([plain, newYear], pool: "activeVideos", context: context(0), memory: memory), plain.id)
     }
 
     func testAnimationsBelowTheThresholdLeaveTheBasePose() {

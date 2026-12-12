@@ -59,14 +59,26 @@ struct IndexSmoke {
         }.map(\.assetPath)
         if !missingDirectories.isEmpty { failures.append("missing asset directories: \(examples(missingDirectories))") }
 
-        // An ID never mixes the silent and the tvOS 27.3 generation.
+        // Both generations can coexist in the inventory. On any playback
+        // date each ID must resolve to the newest available generation.
         let majors = Dictionary((listed.bundles ?? []).map { ($0.name, $0.compatibilityVersion?.major ?? 1) },
                                 uniquingKeysWith: { first, _ in first })
-        let mixed = Dictionary(grouping: assets, by: \.id).filter { _, copies in
-            Set(copies.map { $0.bundle.flatMap { majors[$0] } ?? 1 }).count > 1
-                || Set(copies.map { $0.bundle?.hasPrefix("BDL_") == true }).count > 1
-        }.keys.sorted()
-        if !mixed.isEmpty { failures.append("IDs present in two generations: \(examples(mixed))") }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let jan1 = calendar.date(from: DateComponents(year: 2024, month: 1, day: 1))!
+        var checked = Set<Set<String>>()
+        for day in 0..<366 {
+            let date = jan1.addingTimeInterval(Double(day) * 86400)
+            let inactive = store.inactiveBundles(on: date, calendar: calendar)
+            guard checked.insert(inactive).inserted else { continue }
+            let candidates = assets.filter { !inactive.contains($0.bundle ?? "") }
+            let expected = Dictionary(candidates.map { ($0.id, majors[$0.bundle ?? ""] ?? 1) }, uniquingKeysWith: max)
+            let resolved = store.eligible(assets, excluding: inactive)
+            if Set(resolved.map(\.id)).count != resolved.count || resolved.count != expected.count ||
+                resolved.contains(where: { expected[$0.id] != (majors[$0.bundle ?? ""] ?? 1) }) {
+                failures.append("incorrect seasonal generation on \(date)")
+            }
+        }
 
         // Sound records never join a visual pool.
         let audiblePlayable = playable.filter { $0.isAudioOnly || $0.audio != nil || $0.ambientBed != nil }.map(\.id)

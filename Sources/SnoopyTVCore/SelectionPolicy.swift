@@ -137,7 +137,8 @@ public enum RelevancyBoosts {
 
         public init(event: String) {
             switch event {
-            case "spring", "summer", "fall", "winter", "tropicalWet", "tropicalDry", "arcticDay", "arcticNight":
+            case "spring", "summer", "fall", "winter", "tropicalWet", "tropicalDry", "arcticDay", "arcticNight",
+                 "christmasMonth", "halloweenWeek":
                 self = .season
             case "halloweenSeason", "thanksgivingSeason", "christmasSeason": self = .holidaySeason
             case "startOfSpring", "startOfSummer", "startOfFall", "startOfWinter": self = .heliacalEvent
@@ -240,6 +241,9 @@ public enum Frecency {
                     return parameters.deboost
                 }
             }
+            // A holiday movie often leads directly into a matching room.
+            // Keep the room-to-room cooldown without suppressing that pairing.
+            if category == .idleScene, tag.hasPrefix("calendar:") { continue }
             if let seen = memory.groupSeen[groupKey(tag, category: nil)] {
                 let age = now.timeIntervalSince(seen)
                 if age >= -60, age < parameters.globalGroupRecencyInterval {
@@ -268,6 +272,16 @@ public enum Frecency {
 public enum RelevancyEngine {
     public static let minimumAnimationScore = 0.05
 
+    /// The Jan 1 variant reuses the countdown movie and its soundtrack.
+    /// Share playback history across midnight, but keep the authored ID for
+    /// file lookup, audio and transition selection.
+    private static func historyID(_ asset: AssetRecord) -> String {
+        if asset.id == "104_AS053_A1", asset.sprites.first?.assetBaseName == "104_AS053" {
+            return "104_AS053"
+        }
+        return asset.id
+    }
+
     public static func score(
         _ asset: AssetRecord, pool: String, context: SelectionContext, memory: SelectionMemory,
         yesterdaysWeather: Set<String>?
@@ -291,10 +305,14 @@ public enum RelevancyEngine {
             asset, category: category, lookup: lookup, yesterdaysWeather: yesterdaysWeather
         ) else { return nil }
         let parameters = Self.parameters(for: category, calendarTags: evaluation.calendarTags)
+        // The brief countdown window can otherwise be entirely consumed by
+        // the cooldown from a preceding New Year's Eve scene.
+        let countdown = context.hourlyEvents.contains("beforeMidnight")
+            && evaluation.calendarTags.contains("newYearsEve") && evaluation.groupTags.contains("hourlyEvent:midnight")
         return evaluation.boost.factor
-            * Frecency.factor(for: asset.id, in: pool, memory: memory, now: context.date, parameters: parameters)
+            * Frecency.factor(for: historyID(asset), in: pool, memory: memory, now: context.date, parameters: parameters)
             * Frecency.groupFactor(
-                tags: evaluation.groupTags, category: category, memory: memory,
+                tags: countdown ? ["hourlyEvent:midnight"] : evaluation.groupTags, category: category, memory: memory,
                 now: context.date, parameters: parameters
             )
     }
@@ -329,11 +347,16 @@ public enum RelevancyEngine {
     public static func record(
         _ asset: AssetRecord, pool: String, at date: Date, memory: inout SelectionMemory, recentLimit: Int
     ) {
-        memory.record(asset.id, in: pool, recentLimit: recentLimit)
-        memory.recordPlayTime(asset.id, in: pool, at: date)
+        let id = historyID(asset)
+        memory.record(id, in: pool, recentLimit: recentLimit)
+        memory.recordPlayTime(id, in: pool, at: date)
         guard let category = RelevancyCategory(asset: asset), category.groupRecencyEnabled else { return }
         let tags = RelevancyScorer().groupTags(asset)
-        let keys = tags.flatMap { [Frecency.groupKey($0, category: category), Frecency.groupKey($0, category: nil)] }
+        let keys = tags.flatMap { tag -> [String] in
+            let local = Frecency.groupKey(tag, category: category)
+            if category == .idleScene, tag.hasPrefix("calendar:") { return [local] }
+            return [local, Frecency.groupKey(tag, category: nil)]
+        }
         memory.recordGroupSeen(keys, at: date, keepingFor: FrecencyParameters.standard.groupRecencyInterval)
     }
 

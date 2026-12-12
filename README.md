@@ -28,30 +28,23 @@ A macOS adaptation of the Snoopy screen saver from Apple TV, with an optional li
 
 **Created by 叮噹鬧 | DINGDANGNAO**
 
+<br>
+
 ## Install
 
 Requires macOS 14 or later (Apple Silicon or Intel).
 
 <br>
 
-The installer and the asset pack are both in the shared cloud folders:
+For a first installation, download the latest `.pkg` installer and the full asset pack `Snoopy-AssetPack-1.0.42.zip` (about 10.80 GB) from any of the shared folders below. This repository hosts no media.
 
 * [Google Drive](https://drive.google.com/drive/folders/1BqMdResB0hqw-3jT-A-ECue_te9-zqjK?usp=share_link)
 * [Dropbox](https://www.dropbox.com/scl/fo/bnvazjlx40h83p6zfk7ba/ANTRpH-ND9bU1y9JP-MigfY?rlkey=55hz9p5g8e5b4bqinbjamtu1e&st=h8j1r5re&dl=0)
 * [Baidu Netdisk](https://pan.baidu.com/s/1EB9CyB1AxQBHx2dYaaEtvA?pwd=w6aa), passcode: `w6aa`
 * [Quark Cloud Drive](https://pan.quark.cn/s/4eadaf761e47?pwd=DCt4), passcode: `DCt4`
 
-You need two files from it:
-
-* **Installer**: the latest `.pkg` installer.
-* **Asset pack**: `Snoopy-AssetPack-2.1.zip`, about **9 GB**. This repository hosts no media.
-
-<br>
-
-Once downloaded:
-
 1. Double-click the `.pkg` to install. Snoopy settings open when it finishes.
-2. Unzip the asset pack and put the `AssetPack` folder in `~/Library/Application Support/Snoopy/`. Until the pack is found, the settings window offers an **Open Folder** button that opens this folder.
+2. Unzip the full asset pack and put the `AssetPack` folder in `~/Library/Application Support/Snoopy/`. If Snoopy can't find the assets, click **Open Folder** in settings.
 3. Open System Settings → Wallpaper → Screen Saver and choose Snoopy under Other. On macOS 26 you can use the System Wallpaper option instead; see [Features](#features).
 
 <br>
@@ -62,7 +55,11 @@ Once downloaded:
 ~/Library/Application Support/Snoopy/AssetPack/    # asset-index.json, SnoopyAssets/, DerivedMedia/ (optional)
 ```
 
-The asset links are provided solely for compatibility testing and technical research, with no guarantee of availability or integrity.
+<br>
+
+> **Already using asset pack 1.0.41?** To update your assets, download only `Snoopy-AssetPack-Update-1.0.41-to-1.0.42.zip`, unzip it and follow the instructions in `Update-Notes`.
+
+<br>
 
 ## Features
 
@@ -73,14 +70,18 @@ Open settings from `Snoopy.app`, Spotlight, the menu bar icon, or the screen sav
   * **System Wallpaper** – choose Snoopy in System Settings → Wallpaper and set the screen saver to Automatic, and the desktop, lock screen and screen saver become one continuous playback. The first time you switch, a short guide walks you through it, and every step can be skipped; until it's set up, a hint icon appears next to Show Snoopy As. This relies on wallpaper features macOS hasn't made public yet, so future system updates may change it.
 * **Live Wallpaper** (Classic) – turn it on in settings or from the menu bar to play the scenes behind your desktop icons; **Next Scene** in the menu moves on through the authored transition. It pauses during sleep, while the screen saver runs, or when the desktop is fully covered.
 * **Unified Displays** – plays the same scene on every display (on by default).
-* **Sound** – supports the tvOS 27.3 Beta 3 assets with sound. Apple has added sound to only part of the material so far: 10 of the scene movies, plus character animations, transitions and visitors; everything else plays silently as before. Idle scenes also get an ambient bed chosen by location (backyard or woodland), season, and day or night. Off by default for both the screen saver and the wallpaper, with adjustable volume. With several displays, sound needs Unified Displays and only one display is heard.
+* **Sound** – Asset pack 1.0.42 includes sound for 25 [scene IDs](docs/AS_TRIGGER_CONDITIONS.md), as well as character animations, transitions and visitors. The player selects ambient sound by location, season and time of day. Sound is off by default for both the screen saver and wallpaper. With multiple displays, enable Unified Displays to play sound on one display.
 * **Weather** – set a weather service and a location, and rain, snow, wind and other scenes follow the weather outside. Open-Meteo (no key), Caiyun (Token), QWeather (API Key + API Host) or OpenWeather (API Key). Credentials are stored in Keychain; refresh every 1, 3, 5, 8 or 12 hours; use the system location or a city name.
+
+<br>
 
 ## Uninstall
 
 Click **Uninstall Snoopy…** at the bottom of the settings. The app, screen saver and wallpaper extension go to the Trash, and the settings, caches and the weather credentials in Keychain are cleared. You can delete the asset pack too; otherwise it stays in `~/Library/Application Support/Snoopy/AssetPack` for you to delete later.
 
 If you chose Snoopy as your wallpaper in System Settings, pick another one under System Settings → Wallpaper afterwards.
+
+<br>
 
 ## Build from Source
 
@@ -99,6 +100,8 @@ Builds are ad-hoc signed by default. `release.sh` requires `SNOOPY_CODE_SIGN_IDE
 
 `package_release.sh [saver] [zip] --include-assets /path/to/AssetPack` creates a complete ZIP; PKG installers are always program-only.
 
+<br>
+
 ## Copyright and Disclaimer
 
 Snoopy, Peanuts, Apple TV, and all related names, characters, trademarks, and media assets belong to their respective rights holders.
@@ -108,6 +111,8 @@ This is an unofficial technical research and compatibility playback project. It 
 Third-party media assets do not belong to the author of this project. Users are solely responsible for downloading, using, and storing such assets and must comply with all applicable laws, regulations, and requirements imposed by the relevant rights holders.
 
 Copyright © 2026 DINGDANGNAO. All rights reserved.
+
+<br>
 
 ## Buy Me a Bone 🦴
 

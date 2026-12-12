@@ -16,9 +16,9 @@ public extension AssetRecord {
 public struct SpriteAudioCatalog: Sendable {
     private let variantsBySprite: [String: [URL]]
 
-    public init(store: AssetStore) {
+    public init(store: AssetStore, assets: [AssetRecord]? = nil) {
         var variantsBySprite: [String: [URL]] = [:]
-        for asset in store.index.assets {
+        for asset in assets ?? store.index.assets {
             guard let audio = asset.audio, asset.integrity?.valid != false,
                   let directory = try? store.url(for: asset) else { continue }
             for clip in audio.clips {
@@ -67,8 +67,8 @@ public struct AmbientBedResolver: Sendable {
 
     private let beds: [(asset: AssetRecord, bed: AmbientBedRecord, urls: [URL])]
 
-    public init(store: AssetStore) {
-        beds = store.index.assets.compactMap { asset in
+    public init(store: AssetStore, assets: [AssetRecord]? = nil) {
+        beds = (assets ?? store.index.assets).compactMap { asset in
             guard let bed = asset.ambientBed, asset.integrity?.valid != false,
                   let directory = try? store.url(for: asset) else { return nil }
             let urls = bed.variants.compactMap { try? AssetStore.containedURL($0, in: directory) }

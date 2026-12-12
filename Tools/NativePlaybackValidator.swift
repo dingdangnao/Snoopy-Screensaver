@@ -9,10 +9,9 @@ enum NativePlaybackValidator {
         }
         let indexURL = URL(fileURLWithPath: CommandLine.arguments[1])
         let store = try AssetStore(indexURL: indexURL)
-        let derivedStore = DerivedMediaStore(
-            root: indexURL.deletingLastPathComponent().deletingLastPathComponent()
-                .appendingPathComponent(".derived-media", isDirectory: true)
-        )
+        let root = indexURL.deletingLastPathComponent()
+        let derivedStore = DerivedMediaStore(root: root.appendingPathComponent("DerivedMedia"))
+            ?? DerivedMediaStore(root: root.deletingLastPathComponent().appendingPathComponent(".derived-media"))
         let assets = store.index.assets
         let graph = PlaybackGraph(assets: assets)
         var errors: [String] = []

@@ -38,6 +38,8 @@ public struct AssetStore: Sendable {
     private let cachedPlayableAssets: [AssetRecord]
     private let cachedActiveScenes: [AssetRecord]
     private let bundleDateRanges: [String: MonthDayRange]
+    private let generations: [String: Int]
+    private let customDates: [(asset: AssetRecord, range: MonthDayRange)]
 
     public init(indexURL: URL, assetsRootOverride: URL? = nil) throws {
         guard FileManager.default.fileExists(atPath: indexURL.path) else { throw IndexStoreError.missingIndex(indexURL) }
@@ -66,15 +68,9 @@ public struct AssetStore: Sendable {
         }
         self.resolvedAssetsRoot = self.assetsRoot.standardizedFileURL.resolvingSymlinksInPath()
         let filteredIndex = Self.installedGeneration(of: decoded, assetsRoot: self.assetsRoot)
+        self.generations = Self.generations(in: filteredIndex)
         self.index = filteredIndex
-        let playable = filteredIndex.assets.filter { asset in
-            guard asset.integrity?.valid != false, !asset.isAudioOnly else { return false }
-            if let media = asset.media, !media.isEmpty { return true }
-            return asset.sprites.contains { sprite in
-                if let media = sprite.media, !media.isEmpty { return true }
-                return !(sprite.mediaFiles ?? []).isEmpty
-            }
-        }
+        let playable = filteredIndex.assets.filter(Self.isPlayable)
         self.cachedPlayableAssets = playable
         self.cachedActiveScenes = playable.filter { $0.kind == "activeScene" }
         var ranges: [String: MonthDayRange] = [:]
@@ -87,13 +83,22 @@ public struct AssetStore: Sendable {
                                                 wholeYear: range.startDate != range.endDate)
         }
         self.bundleDateRanges = ranges
+        let root = resolvedAssetsRoot
+        self.customDates = filteredIndex.assets.compactMap { asset in
+            guard asset.kind == "relevancyCustomNotableDate", asset.integrity?.valid != false,
+                  let range = Self.customSeason(for: asset, root: root) else { return nil }
+            return (asset, range)
+        }
     }
 
-    /// One index describes every known bundle of both asset generations. A
-    /// pack may hold any subset of them, so records of bundles that are not
-    /// installed are dropped, and where the silent `idlechara_bundle*` and
-    /// the tvOS 27.3 `BDL_*` generation both ship an ID the newer copy wins.
-    /// Copies within one generation (seasonal bundles) are kept as authored.
+    private static func generations(in index: AssetIndex) -> [String: Int] {
+        Dictionary((index.bundles ?? []).map { ($0.name, $0.compatibilityVersion?.major ?? 1) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Only a year-round replacement can permanently shadow an older copy.
+    /// Keep seasonal fallbacks in the inventory so pack validation covers
+    /// them too. The playback date decides the winning generation below.
     static func installedGeneration(of index: AssetIndex, assetsRoot: URL) -> AssetIndex {
         var installedBundles: [String: Bool] = [:]
         let installed = index.assets.filter { asset in
@@ -107,13 +112,14 @@ public struct AssetStore: Sendable {
             installedBundles[bundle] = exists
             return exists
         }
-        let majors = Dictionary((index.bundles ?? []).map { ($0.name, $0.compatibilityVersion?.major ?? 1) },
-                                uniquingKeysWith: { first, _ in first })
+        let majors = generations(in: index)
+        let seasonal = Set((index.bundles ?? []).filter { $0.activeDateRange != nil }.map(\.name))
         let generation: (AssetRecord) -> Int = { $0.bundle.flatMap { majors[$0] } ?? 1 }
         let newest = installed.reduce(into: [String: Int]()) { result, asset in
+            guard !seasonal.contains(asset.bundle ?? "") else { return }
             result[asset.id] = max(result[asset.id] ?? .min, generation(asset))
         }
-        let assets = installed.filter { generation($0) == newest[$0.id] }
+        let assets = installed.filter { generation($0) >= (newest[$0.id] ?? .min) }
         guard assets.count != index.assets.count else { return index }
         return AssetIndex(schemaVersion: index.schemaVersion, assetRoot: index.assetRoot,
                           assetsRoot: index.assetsRoot, assets: assets, bundles: index.bundles)
@@ -148,12 +154,20 @@ public struct AssetStore: Sendable {
         cachedPlayableAssets
     }
 
+    public static func isPlayable(_ asset: AssetRecord) -> Bool {
+        guard asset.integrity?.valid != false, !asset.isAudioOnly else { return false }
+        if let media = asset.media, !media.isEmpty { return true }
+        return asset.sprites.contains { sprite in
+            if let media = sprite.media, !media.isEmpty { return true }
+            return !(sprite.mediaFiles ?? []).isEmpty
+        }
+    }
+
     public func activeScenes() -> [AssetRecord] {
         cachedActiveScenes
     }
 
-    public func eligible(_ assets: [AssetRecord], on date: Date, calendar: Calendar = .current) -> [AssetRecord] {
-        guard !bundleDateRanges.isEmpty else { return assets }
+    private func monthDay(_ date: Date, calendar: Calendar) -> Int {
         var calendar = calendar
         if calendar.identifier != .gregorian {
             let timeZone = calendar.timeZone
@@ -161,23 +175,84 @@ public struct AssetStore: Sendable {
             calendar.timeZone = timeZone
         }
         let now = calendar.dateComponents([.month, .day], from: date)
-        let monthDay = (now.month ?? 1) * 100 + (now.day ?? 1)
-        return assets.filter { asset in
-            guard let name = asset.bundle, let range = bundleDateRanges[name] else { return true }
-            return range.contains(monthDay)
-        }
+        return (now.month ?? 1) * 100 + (now.day ?? 1)
     }
 
-    /// Parses `"yyyy-MM-dd"` directly into `month * 100 + day` without
+    public func inactiveBundles(on date: Date, calendar: Calendar = .current) -> Set<String> {
+        let today = monthDay(date, calendar: calendar)
+        return Set(bundleDateRanges.compactMap { $0.value.contains(today) ? nil : $0.key })
+    }
+
+    public func eligible(_ assets: [AssetRecord], on date: Date, calendar: Calendar = .current) -> [AssetRecord] {
+        eligible(assets, excluding: inactiveBundles(on: date, calendar: calendar))
+    }
+
+    /// Resolve once per ID, in index order for equal generations. This also
+    /// keeps the graph, audio lookup and the two selection engines in sync.
+    public func eligible(_ assets: [AssetRecord], excluding inactive: Set<String>) -> [AssetRecord] {
+        var winners: [String: Int] = [:]
+        var result: [AssetRecord] = []
+        result.reserveCapacity(assets.count)
+        for asset in assets {
+            let bundle = asset.bundle ?? ""
+            guard !inactive.contains(bundle) else { continue }
+            if let i = winners[asset.id] {
+                if generations[bundle, default: 1] > generations[result[i].bundle ?? "", default: 1] {
+                    result[i] = asset
+                }
+            } else {
+                winners[asset.id] = result.count
+                result.append(asset)
+            }
+        }
+        return result
+    }
+
+    public func customEvents(on date: Date, calendar: Calendar = .current) -> Set<String> {
+        guard !customDates.isEmpty else { return [] }
+        let today = monthDay(date, calendar: calendar)
+        return Set(customDates.compactMap { asset, range in
+            guard range.contains(today),
+                  bundleDateRanges[asset.bundle ?? ""]?.contains(today) != false else { return nil }
+            return asset.id
+        })
+    }
+
+    /// Existing packs keep the absolute dates in metadata.icmetadata only.
+    /// Read unrestricted seasonal definitions once when opening the pack.
+    private static func customSeason(for asset: AssetRecord, root: URL) -> MonthDayRange? {
+        guard let url = try? containedURL(asset.assetPath + "/metadata.icmetadata", inResolvedRoot: root),
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true, let size = values.fileSize, size <= 65536,
+              let data = try? Data(contentsOf: url),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let wrapper = plist["relevancyCustomNotableDate"] as? [String: Any],
+              let rule = wrapper["_0"] as? [String: Any], rule["eventCategory"] as? String == "season",
+              let regions = rule["validRegions"] as? [String], regions.isEmpty else { return nil }
+        func endpoint(_ key: String) -> Int? {
+            guard let bound = rule[key] as? [String: Any],
+                  let absolute = bound["absolute"] as? [String: Any],
+                  let parts = absolute["components"] as? [String: Int],
+                  let month = parts["month"], let day = parts["day"],
+                  (1...12).contains(month), (1...31).contains(day) else { return nil }
+            return month * 100 + day
+        }
+        guard let start = endpoint("startDate"), let end = endpoint("endDate") else { return nil }
+        return MonthDayRange(lower: start, upper: end, wholeYear: false)
+    }
+
+    /// Parses `"yyyy-MM-dd"` or `"MM-dd"` directly into `month * 100 + day` without
     /// constructing a `DateFormatter` or local-midnight `Date` (which can fail
     /// on DST spring-forward days in timezones that shift at 00:00).
     private static func parseMonthDay(_ text: String) -> Int? {
         let parts = text.split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 3,
-              parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
-              let year = Int(parts[0]), year > 0,
-              let month = Int(parts[1]), (1...12).contains(month),
-              let day = Int(parts[2]), (1...31).contains(day) else { return nil }
+        if parts.count == 3 {
+            guard parts[0].count == 4, let year = Int(parts[0]), year > 0 else { return nil }
+        } else if parts.count != 2 { return nil }
+        let pair = parts.suffix(2)
+        guard let mm = pair.first, let dd = pair.last, mm.count == 2, dd.count == 2,
+              let month = Int(mm), (1...12).contains(month),
+              let day = Int(dd), (1...31).contains(day) else { return nil }
         return month * 100 + day
     }
 }

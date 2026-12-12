@@ -293,6 +293,9 @@ final class SnoopySaverView: ScreenSaverView {
     private var decisionUptime: TimeInterval { synchronizedDecisionUptime ?? ProcessInfo.processInfo.systemUptime }
 
     private var store: AssetStore?
+    private var inactiveBundles: Set<String>?
+    private var eligiblePlayable: [AssetRecord] = []
+    private var eligiblePalettes: [AssetRecord] = []
     private var derivedMediaStore: DerivedMediaStore?
     private var spriteAudio: SpriteAudioCatalog?
     private var ambientBeds: AmbientBedResolver?
@@ -692,7 +695,7 @@ final class SnoopySaverView: ScreenSaverView {
         if usesUnifiedDisplays { stillNudges = max(stillNudges, Self.unifiedStillNudges) }
         // Settle into the room already on screen; the planned scenes take
         // over at the next boundary.
-        let choice = stillView?.choice ?? currentStillChoice(store: store) ?? plannedStillChoice(store: store)
+        let choice = stillView?.choice ?? currentStillChoice() ?? plannedStillChoice(store: store)
         guard let choice, let view = makeStillView(choice, store: store) else {
             NSLog("SnoopyTVScreenSaver: no still scene available; power saving keeps animating")
             return false
@@ -846,17 +849,18 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     /// The IdleScene and pose playing now, when it can be shown still.
-    private func currentStillChoice(store: AssetStore) -> StillSceneChoice? {
+    private func currentStillChoice() -> StillSceneChoice? {
         guard let idleID = sessionState.currentIdleSceneID,
               let poseID = sessionState.currentBasePoseID ?? pendingBasePoseID,
-              let idle = stillAsset(idleID, store: store), firstHEICName(in: idle) != nil,
-              stillAsset(poseID, store: store)?.kind == "characterBasePose" else { return nil }
+              let idle = playbackGraph?.assetsByID[idleID], firstHEICName(in: idle) != nil,
+              playbackGraph?.assetsByID[poseID]?.kind == "characterBasePose" else { return nil }
         return StillSceneChoice(idleSceneID: idleID, paletteID: currentPaletteAssetID, basePoseID: poseID)
     }
 
     private func plannedStillChoice(store: AssetStore) -> StillSceneChoice? {
         let context = currentContext()
-        let eligible = store.eligible(store.playableAssets(), on: context.date)
+        refreshPlaybackAssets(store, on: context.date)
+        let eligible = eligiblePlayable
         let policy = SelectionPolicy()
         let memory = SelectionMemory()
         let scenes = policy.weightedAssets(
@@ -865,7 +869,7 @@ final class SnoopySaverView: ScreenSaverView {
         let poses = policy.weightedAssets(
             from: eligible.filter { $0.kind == "characterBasePose" },
             context: context, memory: memory, pool: "basePoses")
-        let allPalettes = store.eligible(store.index.assets, on: context.date).filter { $0.kind == "scenePalette" }
+        let allPalettes = eligiblePalettes
         // Displays showing one scene share the plan; others each pick their own.
         let salt = (usesUnifiedDisplays ? 0 : stillSalt) ^ (stillNudges &* 0xA24B_AED4_963E_E407)
         return StillScenePlanner.choice(
@@ -884,17 +888,13 @@ final class SnoopySaverView: ScreenSaverView {
         )
     }
 
-    private func stillAsset(_ id: String, store: AssetStore) -> AssetRecord? {
-        playbackGraph?.assetsByID[id] ?? store.index.assets.first { $0.id == id }
-    }
-
     private func stillPixelSize(for sprite: SpriteRecord?) -> Int {
         maximumPixelSize(for: sprite)
     }
 
     private func makeStillView(_ choice: StillSceneChoice, store: AssetStore) -> SnoopyStillSceneView? {
-        guard let idle = stillAsset(choice.idleSceneID, store: store),
-              let pose = stillAsset(choice.basePoseID, store: store),
+        guard let graph = playbackGraph, let idle = graph.assetsByID[choice.idleSceneID],
+              let pose = graph.assetsByID[choice.basePoseID],
               let directory = try? store.url(for: idle),
               let backdropName = firstHEICName(in: idle) else { return nil }
         let backdropSprite = idle.sprites.first
@@ -905,7 +905,7 @@ final class SnoopySaverView: ScreenSaverView {
         let poseSprite = pose.sprites.first { $0.spriteType == "frameSequence" }
         let character = phasedFrameURLs(for: pose, store: store, minimumDuration: 0).first
             .flatMap { decodedCGImage(at: $0, maxPixelSize: stillPixelSize(for: poseSprite)) }
-        let palette = colors(ofPalette: choice.paletteID.flatMap { stillAsset($0, store: store) }, store: store)
+        let palette = colors(ofPalette: choice.paletteID.flatMap { graph.assetsByID[$0] }, store: store)
         return SnoopyStillSceneView(
             frame: bounds, choice: choice, background: palette.background, overlay: palette.overlay,
             halftone: stillHalftoneImage, backdrop: (backdrop, backdropSprite),
@@ -1462,6 +1462,9 @@ final class SnoopySaverView: ScreenSaverView {
     private func loadStore() {
         let resources = Bundle(for: Self.self).resourceURL
         let sourceRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        inactiveBundles = nil
+        eligiblePlayable = []
+        eligiblePalettes = []
         guard let location = Self.resolvePlaybackPack(resources: resources, sourceRoot: sourceRoot) else {
             store = nil; playbackGraph = nil; derivedMediaStore = nil
             spriteAudio = nil; ambientBeds = nil; spriteAudioByMediaURL.removeAll()
@@ -1471,16 +1474,28 @@ final class SnoopySaverView: ScreenSaverView {
             return
         }
         store = location.assetStore
-        playbackGraph = PlaybackGraph(assets: location.assetStore.index.assets)
-        spriteAudioByMediaURL.removeAll()
         mediaDurations.removeAll()
         urlAssetCache.removeAll()
-        sceneTransitionPlayability.removeAll()
         idleBackdropImage = nil
-        spriteAudio = SpriteAudioCatalog(store: location.assetStore)
-        ambientBeds = AmbientBedResolver(store: location.assetStore)
+        refreshPlaybackAssets(location.assetStore, on: Date())
         derivedMediaStore = ProcessInfo.processInfo.environment["SNOOPY_DISABLE_DERIVED_MEDIA"] == "1"
             ? nil : (location.derivedMediaStore ?? location.derivedMediaRoot.flatMap(DerivedMediaStore.init(root:)))
+    }
+
+    /// A long-running desktop can cross a seasonal boundary. Resolve the
+    /// graph, media pools and sound together using the leader's decision date.
+    private func refreshPlaybackAssets(_ store: AssetStore, on date: Date) {
+        let inactive = store.inactiveBundles(on: date)
+        guard inactive != inactiveBundles else { return }
+        inactiveBundles = inactive
+        let assets = store.eligible(store.index.assets, excluding: inactive)
+        eligiblePlayable = assets.filter(AssetStore.isPlayable)
+        eligiblePalettes = assets.filter { $0.kind == "scenePalette" }
+        playbackGraph = PlaybackGraph(assets: assets)
+        spriteAudio = SpriteAudioCatalog(store: store, assets: assets)
+        ambientBeds = AmbientBedResolver(store: store, assets: assets)
+        spriteAudioByMediaURL.removeAll()
+        sceneTransitionPlayability.removeAll()
     }
 
     private func halftoneImageURL() -> URL? {
@@ -1890,7 +1905,7 @@ final class SnoopySaverView: ScreenSaverView {
             routine: SnoopyCalendarResolver.routine(for: now),
             routineConditions: SnoopyCalendarResolver.routineConditions(for: now),
             weatherConditions: weather,
-            calendarEvents: SnoopyCalendarResolver.events(for: now),
+            calendarEvents: SnoopyCalendarResolver.events(for: now).union(store?.customEvents(on: now) ?? []),
             hourlyEvents: SnoopyCalendarResolver.hourlyEvents(
                 for: now, sunrise: snapshot?.sunrise, sunset: snapshot?.sunset
             ),
@@ -1934,6 +1949,7 @@ final class SnoopySaverView: ScreenSaverView {
             preservingIdleComposite: continuingIdleComposite
         )
         let context = currentContext()
+        refreshPlaybackAssets(store, on: context.date)
         NSLog("SnoopyTVScreenSaver: context time=%@ routine=%@ weather=%@ calendar=%@ hourly=%@",
               context.timeOfDay ?? "none", context.routine ?? "none",
               context.weatherConditions.sorted().joined(separator: ","),
@@ -2190,7 +2206,8 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func playRandomVideo(from store: AssetStore, context: SelectionContext) -> Bool {
-        var candidates = store.eligible(store.activeScenes(), on: context.date).filter { asset in
+        var candidates = eligiblePlayable.filter { asset in
+            guard asset.kind == "activeScene" else { return false }
             guard let directory = try? store.url(for: asset) else { return false }
             return asset.sprites.contains { sprite in
                 guard sprite.spriteType == "video", let base = sprite.assetBaseName else { return false }
@@ -2232,7 +2249,7 @@ final class SnoopySaverView: ScreenSaverView {
         if let selection = chooseSceneTransition(
             for: selected, context: context, from: store, requiresSceneChange: requiresNewIdle
         ) {
-            let basePoses = store.eligible(store.playableAssets(), on: context.date).filter {
+            let basePoses = eligiblePlayable.filter {
                 $0.kind == "characterBasePose"
             }
             guard let targetPose = randomChoice(from: basePoses, pool: "basePoses"),
@@ -2561,7 +2578,9 @@ final class SnoopySaverView: ScreenSaverView {
         }
         NSLog("SnoopyTVScreenSaver: begin moving idle entry pair=%@ activeTime=%.3f rate=%.2f requested=%d",
               selection.pairID, movingTime, player?.rate ?? 0, requestedMovieTime == nil ? 0 : 1)
-        if !playSceneTransitionStage(.hide, selection: selection, from: store, context: currentContext()) {
+        let context = currentContext()
+        refreshPlaybackAssets(store, on: context.date)
+        if !playSceneTransitionStage(.hide, selection: selection, from: store, context: context) {
             finishCurrentPlayback("unable to start moving idle entry transition")
         }
     }
@@ -2728,8 +2747,7 @@ final class SnoopySaverView: ScreenSaverView {
         // Do not clear the outgoing IdleScene at reveal start. Its final
         // Reveal pose remains underneath the ActiveScene mask until the upper
         // scene is fully opaque, then the coordinator unloads it.
-        let eligible = store.eligible(store.playableAssets(), on: context.date)
-        let idleAssets = eligible.filter { $0.kind == "idleScene" }
+        let idleAssets = eligiblePlayable.filter { $0.kind == "idleScene" }
         let idle: AssetRecord
         if let id = sessionState.currentIdleSceneID,
            let current = idleAssets.first(where: { $0.id == id }) {
@@ -4003,7 +4021,7 @@ final class SnoopySaverView: ScreenSaverView {
     }
 
     private func playIdleCharacterComposite(from store: AssetStore, context: SelectionContext) -> Bool {
-        let eligible = store.eligible(store.playableAssets(), on: context.date)
+        let eligible = eligiblePlayable
         var idleAssets = eligible.filter { $0.kind == "idleScene" }
         if let forcedID = ProcessInfo.processInfo.environment["SNOOPY_FORCE_IDLE_ID"] {
             idleAssets = idleAssets.filter { $0.id == forcedID }
@@ -4808,7 +4826,7 @@ final class SnoopySaverView: ScreenSaverView {
     private func paletteColors(
         from store: AssetStore, context: SelectionContext, idleScene: AssetRecord? = nil
     ) -> (background: NSColor, overlay: NSColor?) {
-        var palettes = store.eligible(store.index.assets, on: context.date).filter { $0.kind == "scenePalette" }
+        var palettes = eligiblePalettes
         if let idleScene {
             let related = palettes.filter { $0.scenePalette?.parentIdleSceneIDs?.contains(idleScene.id) == true }
             if !related.isEmpty { palettes = related }

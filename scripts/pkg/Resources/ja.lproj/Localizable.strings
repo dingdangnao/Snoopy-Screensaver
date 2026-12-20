@@ -1,0 +1,3 @@
+/* Installer conflict check (package_pkg.sh). %@ is the path. */
+"CONFLICT_TITLE" = "Snoopy をインストールできません";
+"CONFLICT_MESSAGE" = "%@ には同じ名前の別のアプリがあります（名前の大文字と小文字は区別されません）。移動するか名前を変更してから、インストーラをもう一度開いてください。";

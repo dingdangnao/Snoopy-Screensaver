@@ -1,0 +1,3 @@
+/* Installer conflict check (package_pkg.sh). %@ is the path. */
+"CONFLICT_TITLE" = "無法安裝 Snoopy";
+"CONFLICT_MESSAGE" = "%@ 已被另一個同名的 App 佔用（名稱不分大小寫）。請先將它移到別處或重新命名，然後重新打開安裝器。";

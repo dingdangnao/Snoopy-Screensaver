@@ -1,0 +1,34 @@
+name: 安装失败 / Installation failed
+description: Snoopy 安装器报错时使用 / For an error from the Snoopy installer
+title: "安装失败 / Installation failed"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        安装失败时，Finder 里已经选中了一个日志文件（`~/Library/Logs/Snoopy/Installer-….log`），旁边的 “Report on GitHub” 会打开这个页面。请把日志文件拖到下面的“日志”框里。日志里的主目录、用户名和电脑名已经替换掉，提交前也可以打开看一遍。
+
+        When the installation failed, Finder selected a log file (`~/Library/Logs/Snoopy/Installer-….log`). Drag it into the Log box below. Your home folder, account name and computer name have been replaced in it; you can open it to check before you submit.
+  - type: input
+    id: version
+    attributes:
+      label: Snoopy 版本 / Snoopy version
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 版本 / macOS version
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 日志 / Log
+      description: 把日志文件拖到这里 / Drag the log file here
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充说明 / Anything else
+      description: 例如安装前是否打开着 Snoopy、是否从旧版本升级 / For example, whether Snoopy was open or you were updating from an earlier version

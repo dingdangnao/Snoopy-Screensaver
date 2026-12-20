@@ -5,6 +5,8 @@ set -euo pipefail
 SCRIPT_ROOT="$(cd "$(dirname "$0")" && pwd -P)"
 . "$SCRIPT_ROOT/common.sh"
 . "$SCRIPT_ROOT/config.sh"
+pkg_begin_report preinstall
+trap 'result=$?; pkg_end_report "$result"; exit "$result"' EXIT
 pkg_require_user_home "${2:-}"
 pkg_require_contained_parent "$PKG_USER_HOME/Applications"
 pkg_require_contained_parent "$PKG_USER_HOME/Library/Screen Savers"

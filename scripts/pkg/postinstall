@@ -4,21 +4,26 @@ set -euo pipefail
 SCRIPT_ROOT="$(cd "$(dirname "$0")" && pwd -P)"
 . "$SCRIPT_ROOT/common.sh"
 . "$SCRIPT_ROOT/config.sh"
+pkg_begin_report postinstall
+PAYLOAD=""
+cleanup() {
+  result=$?
+  # This package owns only its unique payload directory. The app, saver, assets
+  # and old-version backups are managed by the existing install transaction.
+  if [ -n "$PAYLOAD" ]; then
+    /bin/rm -rf "$PAYLOAD"
+    /bin/rmdir "$PKG_USER_HOME/Library/Application Support/Snoopy/Installer Payloads" 2>/dev/null || true
+  fi
+  pkg_end_report "$result"
+  exit "$result"
+}
+trap cleanup EXIT
 pkg_require_user_home "${2:-}"
 pkg_require_contained_parent "$PKG_USER_HOME/Applications"
 pkg_require_contained_parent "$PKG_USER_HOME/Library/Screen Savers"
 pkg_require_contained_parent "$PKG_USER_HOME/Library/Application Support/Snoopy"
 pkg_require_payload_path
 PAYLOAD="$PKG_USER_HOME/$SNOOPY_PKG_PAYLOAD"
-cleanup() {
-  result=$?
-  # This package owns only its unique payload directory. The app, saver, assets
-  # and old-version backups are managed by the existing install transaction.
-  /bin/rm -rf "$PAYLOAD"
-  /bin/rmdir "$PKG_USER_HOME/Library/Application Support/Snoopy/Installer Payloads" 2>/dev/null || true
-  exit "$result"
-}
-trap cleanup EXIT
 [ -d "$PAYLOAD/Snoopy.saver" ]
 if [ -e "$PAYLOAD/AssetPack" ] || [ -L "$PAYLOAD/AssetPack" ]; then
   echo 'PKG 仅支持安装程序，不能包含素材包。' >&2

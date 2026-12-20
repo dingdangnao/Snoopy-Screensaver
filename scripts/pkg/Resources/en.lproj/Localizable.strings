@@ -1,0 +1,3 @@
+/* Installer conflict check (package_pkg.sh). %@ is the path. */
+"CONFLICT_TITLE" = "Snoopy Can’t Be Installed";
+"CONFLICT_MESSAGE" = "Another app with the same name is already at %@ (names are not case-sensitive). Move or rename it, then open the installer again.";

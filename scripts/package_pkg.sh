@@ -49,7 +49,8 @@ size = sum(item.stat().st_size for item in (stage / 'root').rglob('*') if item.i
 required_kb = (size + 1023) // 1024 + 262144
 (stage / 'scripts/config.sh').write_text(
     'SNOOPY_PKG_PAYLOAD=' + shlex.quote(relative) + '\n'
-    + 'SNOOPY_PKG_REQUIRED_KB=' + str(required_kb) + '\n')
+    + 'SNOOPY_PKG_REQUIRED_KB=' + str(required_kb) + '\n'
+    + 'SNOOPY_PKG_VERSION=' + shlex.quote(version) + '\n')
 # No bundle relocation: these bundles are temporary transaction input, and must
 # never be relocated over a currently installed app by native payload handling.
 (stage / 'components.plist').write_bytes(plistlib.dumps([]))
@@ -60,6 +61,27 @@ ET.SubElement(distribution, 'domains', enable_anywhere='false', enable_currentUs
 check = ET.SubElement(distribution, 'volume-check', script='true')
 versions = ET.SubElement(check, 'allowed-os-versions')
 ET.SubElement(versions, 'os-version', min='14.0')
+# The app is installed as Snoopy.app. Names are not case-sensitive on a usual
+# volume, so another app named snoopy.app occupies it too; install_saver.sh
+# would then refuse it in postinstall, which Installer reports only as a
+# general failure. Tell the user what is in the way before anything installs.
+ET.SubElement(distribution, 'installation-check', script='snoopyAppNameIsFree()')
+ET.SubElement(distribution, 'script').text = '''
+function snoopyAppNameIsFree() {
+    var paths = ['/Applications/Snoopy.app'];
+    if (system.env && system.env.HOME) { paths.push(system.env.HOME + '/Applications/Snoopy.app'); }
+    for (var i = 0; i != paths.length; i++) {
+        if (!system.files.fileExistsAtPath(paths[i])) { continue; }
+        var info = system.files.plistAtPath(paths[i] + '/Contents/Info.plist');
+        if (info && info.CFBundleIdentifier == 'com.dingdangnao.snoopy.companion') { continue; }
+        my.result.type = 'Fatal';
+        my.result.title = system.localizedString('CONFLICT_TITLE');
+        my.result.message = system.localizedString('CONFLICT_MESSAGE').replace('%@', paths[i]);
+        return false;
+    }
+    return true;
+}
+'''
 outline = ET.SubElement(distribution, 'choices-outline')
 ET.SubElement(outline, 'line', choice='snoopy')
 choice = ET.SubElement(distribution, 'choice', id='snoopy', visible='false', title='Snoopy')
@@ -77,7 +99,7 @@ if [ -n "${SNOOPY_INSTALLER_SIGN_IDENTITY:-}" ]; then
   SIGN_ARGS+=(--sign "$SNOOPY_INSTALLER_SIGN_IDENTITY" --timestamp)
 fi
 /usr/bin/productbuild --distribution "$STAGING/Distribution" --package-path "$STAGING/packages" \
-  ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} "$OUTPUT_TEMP"
+  --resources "$ROOT/scripts/pkg/Resources" ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} "$OUTPUT_TEMP"
 # Read back only metadata; stream-check the large payload without copying it.
 python3 "$ROOT/scripts/pkg/verify_archive.py" "$OUTPUT_TEMP"
 mkdir -p "$STAGING/verification"

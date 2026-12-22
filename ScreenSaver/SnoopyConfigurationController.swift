@@ -1620,6 +1620,10 @@ final class SnoopyConfigurationController: NSObject, NSWindowDelegate, NSTextFie
                     SnoopyPreferences.defaults.synchronize()
                     self.wallpaperModePopup.selectItem(at: SnoopyPreferences.usesSystemWallpaper ? 1 : 0)
                     self.wallpaperSwitch.state = SnoopyPreferences.wallpaperEnabled ? .on : .off
+                    // Sound can also be changed in the menu bar menu.
+                    self.soundSwitch.state = SnoopyPreferences.soundEnabled ? .on : .off
+                    self.wallpaperSoundSwitch.state = SnoopyPreferences.wallpaperSoundEnabled ? .on : .off
+                    self.volumeSlider.doubleValue = SnoopyPreferences.soundVolume
                     self.updateEnabledState()
                 }
             }

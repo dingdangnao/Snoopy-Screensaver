@@ -453,6 +453,11 @@ public enum SnoopyPreferences {
         let location: SnoopyWeatherLocation? = readCache("location.json", legacyKey: weatherLocationKey)
         return location?.isValid == true ? location : nil
     }
+    /// Whether the seasons are those of the southern hemisphere: where the
+    /// weather is from, or by the time zone while no weather is shown.
+    public static var southernHemisphere: Bool {
+        SnoopyCalendarResolver.isSouthernHemisphere(latitude: weatherEnabled ? weatherLocation()?.latitude : nil)
+    }
     public static func save(weatherLocation: SnoopyWeatherLocation) {
         guard weatherLocation.isValid else { return }
         saveCache(weatherLocation, file: "location.json", legacyKey: weatherLocationKey)

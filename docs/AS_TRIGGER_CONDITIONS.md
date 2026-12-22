@@ -52,21 +52,23 @@ The Dec 31 countdown uses the last 15 minutes of the year. Its Jan 1 variant sha
 
 ## Seasonal conditions
 
-| Season | Current local date range | AS videos |
-|---|---|---|
-| `spring` | March 20 through June 20 | `101_AS003`, `102_AS013`, `102_AS014`, `102_AS025`, `103_AS030`, `104_AS049`, `104_AS056`, `104_AS061` |
-| `summer` | June 21 through September 21 | `101_AS003`, `102_AS013`, `102_AS014`, `102_AS026`, `103_AS030`, `104_AS049`, `104_AS060`, `104_AS061` |
-| `fall` | September 22 through December 20 | `102_AS014`, `102_AS025`, `103_AS030`, `104_AS063` |
-| `winter` | December 21 through March 19 | `101_AS001`, `102_AS025`, `103_AS038`, `104_AS063` |
+Seasons in the southern hemisphere are half a year apart from those in the northern. The latitude decides while weather is on and a location is known, otherwise the system time zone. Holidays keep their dates.
+
+| Season | Northern hemisphere | Southern hemisphere | AS videos |
+|---|---|---|---|
+| `spring` | March 20 through June 20 | September 22 through December 20 | `101_AS003`, `102_AS013`, `102_AS014`, `102_AS025`, `103_AS030`, `104_AS049`, `104_AS056`, `104_AS061` |
+| `summer` | June 21 through September 21 | December 21 through March 19 | `101_AS003`, `102_AS013`, `102_AS014`, `102_AS026`, `103_AS030`, `104_AS049`, `104_AS060`, `104_AS061` |
+| `fall` | September 22 through December 20 | March 20 through June 20 | `102_AS014`, `102_AS025`, `103_AS030`, `104_AS063` |
+| `winter` | December 21 through March 19 | June 21 through September 21 | `101_AS001`, `102_AS025`, `103_AS038`, `104_AS063` |
 
 ### Season start dates
 
-| Current fixed date | Condition | AS video |
-|---|---|---|
-| March 20 | `startOfSpring` | `104_AS056` |
-| June 21 | `startOfSummer` | `104_AS060` |
-| September 22 | `startOfFall` | `103_AS047` |
-| December 21 | `startOfWinter` | `103_AS038` |
+| Northern hemisphere | Southern hemisphere | Condition | AS video |
+|---|---|---|---|
+| March 20 | September 22 | `startOfSpring` | `104_AS056` |
+| June 21 | December 21 | `startOfSummer` | `104_AS060` |
+| September 22 | March 20 | `startOfFall` | `103_AS047` |
+| December 21 | June 21 | `startOfWinter` | `103_AS038` |
 
 These dates are stable offline approximations. The screen saver does not calculate the exact astronomical equinox or solstice time for each year.
 

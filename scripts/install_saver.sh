@@ -256,7 +256,8 @@ if [ "$LOGIN_ENABLED" -eq 1 ]; then
   fi
 fi
 COMMITTED=1
-/usr/bin/open "$APP_TARGET" || echo '已安装完成，但未能自动打开 Snoopy.app。' >&2
+# In the background: the menu bar icon returns, no settings window opens.
+/usr/bin/open -g "$APP_TARGET" --args --background || echo '已安装完成，但未能自动启动 Snoopy.app。' >&2
 
 # Refresh discovery only after the new programs have launched successfully.
 # Killing the legacy extension alone leaves WallpaperAgent with a broken XPC

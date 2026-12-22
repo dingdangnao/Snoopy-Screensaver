@@ -158,10 +158,10 @@
 "暂无天气" = "데이터 없음";
 /* Separator between weather conditions */
 "、" = ", ";
-/* %@ is a date and time */
+/* Tooltip of the line with place, weather and time. %@ is a date and time */
 "最后更新：%@" = "마지막 업데이트: %@";
-/* Shown after "Last Updated:" */
-"未更新" = "없음";
+/* Submenu with the sound switches and the volume */
+"声音" = "사운드";
 /* %@ is a weather status line that reports a problem */
 /* Turns the live wallpaper on */
 "开始 Snoopy 壁纸" = "Snoopy 배경화면 시작";

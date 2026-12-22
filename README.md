@@ -43,7 +43,7 @@ For a first installation, download the latest `.pkg` installer and the full asse
 * [Baidu Netdisk](https://pan.baidu.com/s/1EB9CyB1AxQBHx2dYaaEtvA?pwd=w6aa), passcode: `w6aa`
 * [Quark Cloud Drive](https://pan.quark.cn/s/4eadaf761e47?pwd=DCt4), passcode: `DCt4`
 
-1. Double-click the `.pkg` to install. Snoopy settings open when it finishes.
+1. Double-click the `.pkg` to install. Snoopy then runs in the background; open its settings from the paw icon in the menu bar.
 2. Unzip the full asset pack and put the `AssetPack` folder in `~/Library/Application Support/Snoopy/`. If Snoopy can't find the assets, click **Open Folder** in settings.
 3. Open System Settings → Wallpaper → Screen Saver and choose Snoopy under Other. On macOS 26 you can use the System Wallpaper option instead; see [Features](#features).
 
@@ -70,7 +70,7 @@ Open settings from `Snoopy.app`, Spotlight, the menu bar icon, or the screen sav
   * **System Wallpaper** – choose Snoopy in System Settings → Wallpaper and set the screen saver to Automatic, and the desktop, lock screen and screen saver become one continuous playback. The first time you switch, a short guide walks you through it, and every step can be skipped; until it's set up, a hint icon appears next to Show Snoopy As. This relies on wallpaper features macOS hasn't made public yet, so future system updates may change it.
 * **Live Wallpaper** (Classic) – turn it on in settings or from the menu bar to play the scenes behind your desktop icons; **Next Scene** in the menu moves on through the authored transition.
 * **Unified Displays** – plays the same scene on every display (on by default).
-* **Sound** – Asset pack 1.0.42 includes sound for 25 [scene IDs](docs/AS_TRIGGER_CONDITIONS.md), as well as character animations, transitions and visitors. The player selects ambient sound by location, season and time of day. Sound is off by default for both the screen saver and wallpaper. With multiple displays, enable Unified Displays to play sound on one display.
+* **Sound** – Asset pack 1.0.42 includes sound for 25 [scene IDs](docs/AS_TRIGGER_CONDITIONS.md), as well as character animations, transitions and visitors. The player selects ambient sound by location, season and time of day. Sound is off by default for both the screen saver and wallpaper; turn it on and set the volume in Settings or under Sound in the menu bar. With multiple displays, enable Unified Displays to play sound on one display.
 * **Weather** – set a weather service and a location, and rain, snow, wind and other scenes follow the weather outside. Open-Meteo (no key), Caiyun (Token), QWeather (API Key + API Host) or OpenWeather (API Key). Credentials are stored in Keychain; refresh every 1, 3, 5, 8 or 12 hours; use the system location or a city name.
 
 <br>

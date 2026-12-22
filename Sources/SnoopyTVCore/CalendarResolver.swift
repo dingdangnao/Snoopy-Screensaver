@@ -1,7 +1,8 @@
 import Foundation
 
 public enum SnoopyCalendarResolver {
-    public static func events(for date: Date, calendar: Calendar = .current) -> Set<String> {
+    /// Only the seasons depend on the hemisphere; holidays keep their dates.
+    public static func events(for date: Date, calendar: Calendar = .current, southernHemisphere: Bool = false) -> Set<String> {
         var gregorian = Calendar(identifier: .gregorian)
         gregorian.timeZone = calendar.timeZone
         let components = gregorian.dateComponents([.month, .day, .weekday, .weekdayOrdinal], from: date)
@@ -42,18 +43,23 @@ public enum SnoopyCalendarResolver {
         // The runtime resolves astronomical season boundaries. These dates are
         // the stable local-calendar approximation used when no location/sun
         // ephemeris is available to an offline screen saver.
-        if month == 3 && day == 20 { events.insert("startOfSpring") }
-        if month == 6 && day == 21 { events.insert("startOfSummer") }
-        if month == 9 && day == 22 { events.insert("startOfFall") }
-        if month == 12 && day == 21 { events.insert("startOfWinter") }
-        if (month == 3 && day >= 20) || month == 4 || month == 5 || (month == 6 && day < 21) { events.insert("spring") }
-        if (month == 6 && day >= 21) || month == 7 || month == 8 || (month == 9 && day < 22) { events.insert("summer") }
-        if (month == 9 && day >= 22) || month == 10 || month == 11 || (month == 12 && day < 21) { events.insert("fall") }
-        if (month == 12 && day >= 21) || month == 1 || month == 2 || (month == 3 && day < 20) { events.insert("winter") }
+        let monthDay = month * 100 + day
+        let quarter: Int
+        switch monthDay {
+        case 320...620: quarter = 0
+        case 621...921: quarter = 1
+        case 922...1220: quarter = 2
+        default: quarter = 3
+        }
+        // The southern hemisphere is half a year apart.
+        let season = southernHemisphere ? (quarter + 2) % 4 : quarter
+        events.insert(["spring", "summer", "fall", "winter"][season])
+        if [320, 621, 922, 1221].contains(monthDay) {
+            events.insert(["startOfSpring", "startOfSummer", "startOfFall", "startOfWinter"][season])
+        }
 
         // tvOS 27.3 adds sports seasons. Apple resolves them from league
         // schedules; these are the usual North American league windows.
-        let monthDay = month * 100 + day
         for (event, start, end) in [
             ("baseballSeason", 320, 1105), ("basketballSeason", 1015, 625), ("footballSeason", 901, 215),
             ("soccerSeason", 220, 1210), ("tennisSeason", 101, 1125), ("hockeySeason", 1001, 625),
@@ -72,6 +78,37 @@ public enum SnoopyCalendarResolver {
         }
         return events
     }
+
+    /// By latitude, or by the time zone where no place is known.
+    public static func isSouthernHemisphere(latitude: Double?, timeZone: TimeZone = .current) -> Bool {
+        if let latitude { return latitude < 0 }
+        let identifier = timeZone.identifier
+        return southernTimeZones.contains(identifier) || southernTimeZoneRegions.contains { identifier.hasPrefix($0) }
+    }
+
+    /// The zones south of the equator in the tz database's zone.tab, with
+    /// their older names.
+    private static let southernTimeZoneRegions = ["Antarctica/", "America/Argentina/", "Australia/", "Brazil/", "Chile/"]
+    private static let southernTimeZones: Set<String> = [
+        "Africa/Blantyre", "Africa/Brazzaville", "Africa/Bujumbura", "Africa/Dar_es_Salaam", "Africa/Gaborone",
+        "Africa/Harare", "Africa/Johannesburg", "Africa/Kigali", "Africa/Kinshasa", "Africa/Luanda",
+        "Africa/Lubumbashi", "Africa/Lusaka", "Africa/Maputo", "Africa/Maseru", "Africa/Mbabane", "Africa/Nairobi",
+        "Africa/Windhoek", "America/Araguaina", "America/Asuncion", "America/Bahia", "America/Belem",
+        "America/Buenos_Aires", "America/Campo_Grande", "America/Catamarca", "America/Cordoba", "America/Coyhaique",
+        "America/Cuiaba", "America/Eirunepe", "America/Fortaleza", "America/Guayaquil", "America/Jujuy",
+        "America/La_Paz", "America/Lima", "America/Maceio", "America/Manaus", "America/Mendoza", "America/Montevideo",
+        "America/Noronha", "America/Porto_Acre", "America/Porto_Velho", "America/Punta_Arenas", "America/Recife",
+        "America/Rio_Branco", "America/Rosario", "America/Santarem", "America/Santiago", "America/Sao_Paulo",
+        "Asia/Dili", "Asia/Jakarta", "Asia/Jayapura", "Asia/Makassar", "Asia/Pontianak", "Asia/Ujung_Pandang",
+        "Atlantic/South_Georgia", "Atlantic/St_Helena", "Atlantic/Stanley", "Indian/Antananarivo", "Indian/Chagos",
+        "Indian/Christmas", "Indian/Cocos", "Indian/Comoro", "Indian/Kerguelen", "Indian/Mahe", "Indian/Mauritius",
+        "Indian/Mayotte", "Indian/Reunion", "NZ", "NZ-CHAT", "Pacific/Apia", "Pacific/Auckland",
+        "Pacific/Bougainville", "Pacific/Chatham", "Pacific/Easter", "Pacific/Efate", "Pacific/Enderbury",
+        "Pacific/Fakaofo", "Pacific/Fiji", "Pacific/Funafuti", "Pacific/Galapagos", "Pacific/Gambier",
+        "Pacific/Guadalcanal", "Pacific/Kanton", "Pacific/Marquesas", "Pacific/Nauru", "Pacific/Niue",
+        "Pacific/Norfolk", "Pacific/Noumea", "Pacific/Pago_Pago", "Pacific/Pitcairn", "Pacific/Port_Moresby",
+        "Pacific/Rarotonga", "Pacific/Samoa", "Pacific/Tahiti", "Pacific/Tongatapu", "Pacific/Wallis", "US/Samoa",
+    ]
 
     /// tvOS's RoutineBooster windows (IdleCharacterUI, tvOS 27.3), in hours
     /// of the day, in RelevancyRoutine's order. Commutes are on weekdays,

@@ -1905,7 +1905,9 @@ final class SnoopySaverView: ScreenSaverView {
             routine: SnoopyCalendarResolver.routine(for: now),
             routineConditions: SnoopyCalendarResolver.routineConditions(for: now),
             weatherConditions: weather,
-            calendarEvents: SnoopyCalendarResolver.events(for: now).union(store?.customEvents(on: now) ?? []),
+            calendarEvents: SnoopyCalendarResolver.events(
+                for: now, southernHemisphere: SnoopyPreferences.southernHemisphere
+            ).union(store?.customEvents(on: now) ?? []),
             hourlyEvents: SnoopyCalendarResolver.hourlyEvents(
                 for: now, sunrise: snapshot?.sunrise, sunset: snapshot?.sunset
             ),

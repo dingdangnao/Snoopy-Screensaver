@@ -69,6 +69,7 @@ enum LoginItemManager {
     static func setEnabled(_ value: Bool) throws { status = value ? "enabled" : "notRegistered" }
     static func openSettings() {}
     static func isAutomaticLaunch(_ event: NSAppleEventDescriptor?) -> Bool { false }
+    static func unregisterForUninstall() {}
 }
 
 @MainActor
@@ -81,6 +82,8 @@ enum SnoopyCompanionBridge {
     static func takeCommands() -> [String] { [] }
     static func privateDirectory(_ value: String) throws -> URL { throw CocoaError(.featureUnsupported) }
     static func postNextScene() {}
+    static var soundPosts = 0
+    static func postSoundSettingsChanged() { soundPosts += 1 }
 }
 
 @MainActor
@@ -93,6 +96,8 @@ enum SnoopySystemWallpaper {
     static var selection = Selection()
     static var isSelected: Bool { selection.any }
     static let storeURL = URL(fileURLWithPath: "/dev/null")
+    static let providerPrefix = "com.dingdangnao.snoopy."
+    static func openSettings() {}
 }
 
 struct SnoopyUninstaller {
@@ -170,9 +175,24 @@ extension CompanionDelegate {
         populateMenu(menu)
         try require(menu.items.contains { $0.title == "Open-Meteo · 天气服务暂不可用" },
                     "old cache hid the current weather failure")
-        try require(menu.items.contains { $0.title.hasPrefix("最后更新：") && $0.title != "最后更新：未更新" },
-                    "weather failure hid the last successful update")
-        try require(menu.items.first?.title.hasPrefix("Fixture · ") == true, "place and weather are not one line")
+        func weatherParts() -> [String] { menu.items.first?.title.components(separatedBy: " · ") ?? [] }
+        try require(weatherParts().count == 3 && weatherParts().first == "Fixture",
+                    "place, weather and the last successful update are not one line")
+        try require(menu.items.first?.toolTip?.hasPrefix("最后更新：") == true, "the full update time is not in the tooltip")
+        try require(menu.items.filter { $0.title.hasPrefix("Fixture") || $0.title.hasPrefix("最后更新：") }.count == 1,
+                    "weather takes more than one line")
+        let oldTime = weatherParts().last
+        SnoopyPreferences.save(weatherSnapshot: SnoopyWeatherSnapshot(
+            conditions: ["clear"], fetchedAt: .now, provider: .openMeteo, locationIdentifier: location.identifier,
+            configurationIdentifier: SnoopyPreferences.weatherConfigurationIdentifier
+        ))
+        populateMenu(menu)
+        try require(weatherParts().count == 3 && weatherParts()[1] == "晴" && weatherParts().last != oldTime,
+                    "current weather is not shown with its time")
+        SnoopyPreferences.save(weatherSnapshot: SnoopyWeatherSnapshot(conditions: ["clear"], provider: .caiyun))
+        populateMenu(menu)
+        try require(menu.items.first?.title == "Fixture · 暂无天气" && menu.items.first?.toolTip == nil,
+                    "a time is shown without weather")
         SnoopyPreferences.weatherStatus = "已更新 · 10:00"
         populateMenu(menu)
         try require(!menu.items.contains { $0.title.hasPrefix("已更新") }, "success added a redundant menu status")
@@ -214,6 +234,57 @@ extension CompanionDelegate {
                     "next scene action was not delivered")
         try require(wallpaper.nextSceneRequests == 1, "next scene did not reach the wallpaper")
         return ["nextSceneFollowsRunningWallpaper": true]
+    }
+
+    fileprivate func verifySoundMenu() throws -> [String: Any] {
+        func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+            if !condition() { throw MenuSmokeFailure(description: message) }
+        }
+        let menu = NSMenu()
+        func sound() throws -> (saver: NSMenuItem, desktop: NSMenuItem, slider: NSSlider) {
+            populateMenu(menu)
+            guard let items = menu.items.first(where: { $0.title == "声音" })?.submenu?.items, items.count >= 4,
+                  let slider = items.last?.view?.subviews.compactMap({ $0 as? NSSlider }).first else {
+                throw MenuSmokeFailure(description: "sound submenu missing")
+            }
+            return (items[0], items[1], slider)
+        }
+        SnoopyPreferences.unifiedDisplaysEnabled = true
+        SnoopyPreferences.wallpaperEnabled = false
+        var rows = try sound()
+        try require(rows.saver.state == .off && rows.saver.isEnabled, "saver sound is not off by default")
+        try require(!rows.desktop.isEnabled && !rows.slider.isEnabled, "sound without a wallpaper can be changed")
+
+        var posts = SnoopyCompanionBridge.soundPosts
+        try require(NSApp.sendAction(rows.saver.action!, to: rows.saver.target, from: rows.saver), "saver sound not delivered")
+        try require(SnoopyPreferences.soundEnabled && SnoopyCompanionBridge.soundPosts == posts + 1, "saver sound was not applied")
+        SnoopyPreferences.wallpaperEnabled = true
+        rows = try sound()
+        try require(rows.saver.state == .on && rows.desktop.isEnabled && rows.slider.isEnabled, "sound rows did not follow")
+        try require(NSApp.sendAction(rows.desktop.action!, to: rows.desktop.target, from: rows.desktop), "desktop sound not delivered")
+        try require(SnoopyPreferences.wallpaperSoundEnabled, "desktop sound was not applied")
+
+        // A fast drag is saved at every step, posted seldom, and ends with a post.
+        posts = SnoopyCompanionBridge.soundPosts
+        for step in 1...50 {
+            rows.slider.doubleValue = Double(step) / 100
+            _ = NSApp.sendAction(rows.slider.action!, to: rows.slider.target, from: rows.slider)
+        }
+        try require(abs(SnoopyPreferences.soundVolume - 0.5) < 0.001, "the volume was not saved as it moved")
+        let end = Date().addingTimeInterval(0.2)
+        while Date() < end { _ = RunLoop.main.run(mode: .eventTracking, before: end) }
+        let dragPosts = SnoopyCompanionBridge.soundPosts - posts
+        try require((1...5).contains(dragPosts), "a drag posted \(dragPosts) times")
+        rows = try sound()
+        try require(abs(rows.slider.doubleValue - 0.5) < 0.001, "the menu shows another volume")
+
+        SnoopyPreferences.unifiedDisplaysEnabled = false
+        rows = try sound()
+        let allowed = NSScreen.screens.count <= 1
+        try require(rows.saver.isEnabled == allowed && rows.slider.isEnabled == allowed,
+                    "sound does not follow Unified Displays")
+        SnoopyPreferences.unifiedDisplaysEnabled = true
+        return ["soundMenuFollowsSettings": true, "volumeDragPosts": dragPosts]
     }
 
     fileprivate func verifyLoginItem() throws -> [String: Any] {
@@ -403,6 +474,7 @@ MainActor.assumeIsolated {
         }
         report.merge(try delegate.verifyWeatherUsage()) { _, value in value }
         report.merge(try delegate.verifyNextScene()) { _, value in value }
+        report.merge(try delegate.verifySoundMenu()) { _, value in value }
         report.merge(try delegate.verifyLoginItem()) { _, value in value }
         let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         FileHandle.standardOutput.write(data)

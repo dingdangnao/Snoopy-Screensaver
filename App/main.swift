@@ -13,6 +13,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let weather = WeatherRuntime()
     private let wallpaper = WallpaperController()
     private let updater = UpdateController()
+    private let soundMenu = SoundMenu()
     private var maintenanceTimer: Timer?
     private var commandObserver: NSObjectProtocol?
     private var screenObserver: NSObjectProtocol?
@@ -63,6 +64,10 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DistributedNotificationCenter.default().postNotificationName(SnoopyCompanionBridge.stateNotification, object: nil, userInfo: nil, deliverImmediately: true)
         }
         wallpaper.onChange = { [weak self] in self?.updateUsage(); self?.updateMenu() }
+        soundMenu.onSwitch = { [weak self] in
+            self?.updateMenu()
+            Self.postState()
+        }
         commandObserver = DistributedNotificationCenter.default().addObserver(
             forName: SnoopyCompanionBridge.notification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -159,10 +164,17 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) {
         guard trackingMenu === menu else { return }
         trackingMenu = nil
+        // An open settings window shows the volume chosen in the menu.
+        if soundMenu.takeVolumeChange() { Self.postState() }
         guard menuRefreshPending else { return }
         // Leave the tracking loop and its selected action before replacing any
         // rows. AppKit can otherwise retain the old menu height after a shrink.
         DispatchQueue.main.async { [weak self] in self?.updateMenu() }
+    }
+
+    private static func postState() {
+        DistributedNotificationCenter.default().postNotificationName(
+            SnoopyCompanionBridge.stateNotification, object: nil, userInfo: nil, deliverImmediately: true)
     }
 
     private func processCommands() {
@@ -369,20 +381,22 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             $0.matches(provider: SnoopyPreferences.weatherProvider, location: location,
                        configurationIdentifier: SnoopyPreferences.weatherConfigurationIdentifier) ? $0 : nil
         }
-        // Place, weather and update time only while weather is on, a place
-        // is known (located with permission, or a city entered) and the API
-        // Key needs nothing; otherwise the menu starts with its commands.
+        // One line with place, weather and update time, only while weather is
+        // on, a place is known (located with permission, or a city entered)
+        // and the API Key needs nothing; otherwise the menu starts with its
+        // commands.
         let weatherStatus = SnoopyPreferences.weatherStatusMessage
         if SnoopyPreferences.weatherEnabled, let location, !SnoopyWeatherStatus.needsCredentials(weatherStatus) {
             let conditions = Array(Set(snapshot?.schedulingConditions(at: .now).map(Self.conditionTitle) ?? [])).sorted().joined(separator: L("、"))
             let weatherText = conditions.isEmpty ? L("暂无天气") : conditions
-            let time = snapshot.map { DateFormatter.localizedString(from: $0.fetchedAt ?? $0.observedAt, dateStyle: .short, timeStyle: .short) } ?? L("未更新")
-            // One line, "District · Weather".
-            for title in ["\(location.shortName) · \(weatherText)", String(format: L("最后更新：%@"), time)] {
-                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                item.isEnabled = false
-                menu.addItem(item)
+            let updated = snapshot.map { $0.fetchedAt ?? $0.observedAt }
+            let title = [location.shortName, weatherText, updated.map(Self.shortTime)].compactMap { $0 }.joined(separator: " · ")
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            item.toolTip = updated.map {
+                String(format: L("最后更新：%@"), DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short))
             }
+            menu.addItem(item)
         }
         if SnoopyPreferences.weatherEnabled, SnoopyWeatherStatus.reportsProblem(weatherStatus) {
             let item = NSMenuItem(title: weatherStatus.localized, action: nil, keyEquivalent: "")
@@ -405,6 +419,7 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.isEnabled = false
             menu.addItem(item)
         }
+        menu.addItem(soundMenu.makeItem())
         let settings = NSMenuItem(title: L("设置…"), action: #selector(showSettings(_:)), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
@@ -673,6 +688,18 @@ final class CompanionDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               !hasOpenSettingsWindow, SnoopyCompanionBridge.activeUsage().isEmpty,
               !SnoopySystemWallpaper.isSelected else { return }
         NSApp.terminate(nil)
+    }
+
+    /// The time for today, the day for anything older.
+    private static func shortTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        if Calendar.current.isDateInToday(date) {
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+        } else {
+            formatter.setLocalizedDateFormatFromTemplate("Md")
+        }
+        return formatter.string(from: date)
     }
 
     private static func conditionTitle(_ condition: String) -> String {

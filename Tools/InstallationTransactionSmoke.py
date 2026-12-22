@@ -136,7 +136,9 @@ exec /bin/mv "$@"
                SNOOPY_INSTALL_TEST_LOGIN="enabled" if login else "notRegistered")
     result = subprocess.run(["/bin/bash", str(installer), str(product)], env=env,
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    success = not failure and not unrelated
+    # The programs are in place by the time the app starts: failing to start it
+    # is reported and undoes nothing.
+    success = failure in ("", "open") and not unrelated
     assert (result.returncode == 0) == success, (name, result.returncode, result.stdout, result.stderr)
     trace_lines = trace.read_text().splitlines() if trace.exists() else []
     login_actions = [line for line in trace_lines if line.startswith("login:")]
@@ -161,7 +163,8 @@ exec /bin/mv "$@"
         expected_refresh = [f"pkill:-x -u {os.getuid()} WallpaperLegacyExtension",
                             f"pkill:-x -u {os.getuid()} WallpaperAgent"]
         assert refresh_actions == expected_refresh, (name, trace_lines)
-        assert trace_lines[-3:] == [f"open:{app}", *expected_refresh], (name, trace_lines)
+        assert trace_lines[-3:] == [f"open:-g {app} --args --background", *expected_refresh], (name, trace_lines)
+        assert ("未能自动启动" in result.stderr) == (failure == "open"), (name, result.stderr)
         # Only the version just replaced is kept.
         program_backups = sorted((support / "Backups").glob("Savers-*"))
         if existing:
@@ -199,9 +202,9 @@ if __name__ == "__main__":
         run_case(root, "rollback-from-SNOOPY-names", existing=True, earlier_names=True, failure="move-app")
         run_case(root, "preserve-other-saver-names", existing=True, unrelated_saver=True)
         run_case(root, "rollback-app-move", existing=True, failure="move-app")
-        run_case(root, "rollback-app-launch", existing=True, failure="open")
+        run_case(root, "failed-launch-keeps-install", existing=True, failure="open")
         run_case(root, "invalid-signature", existing=True, failure="sign")
         run_case(root, "unrelated-application", unrelated=True)
         run_case(root, "login-item-follows-upgrade", existing=True, login=True)
-        run_case(root, "login-item-restored-on-rollback", existing=True, login=True, failure="open")
+        run_case(root, "login-item-follows-when-launch-fails", existing=True, login=True, failure="open")
         run_case(root, "login-item-kept-when-move-fails", existing=True, login=True, failure="move-app")

@@ -807,6 +807,46 @@ final class AudioTests: XCTestCase {
         SnoopyCalendarResolver.events(for: date(month, day, year: year), calendar: utc)
     }
 
+    func testSouthernSeasonsAreHalfAYearApartAndHolidaysStay() {
+        let seasons: Set<String> = ["spring", "summer", "fall", "winter",
+                                    "startOfSpring", "startOfSummer", "startOfFall", "startOfWinter"]
+        func south(_ day: Date) -> Set<String> {
+            SnoopyCalendarResolver.events(for: day, calendar: utc, southernHemisphere: true)
+        }
+        let boundaries: [(month: Int, day: Int, north: Set<String>, south: Set<String>)] = [
+            (3, 19, ["winter"], ["summer"]), (3, 20, ["spring", "startOfSpring"], ["fall", "startOfFall"]),
+            (6, 20, ["spring"], ["fall"]), (6, 21, ["summer", "startOfSummer"], ["winter", "startOfWinter"]),
+            (9, 21, ["summer"], ["winter"]), (9, 22, ["fall", "startOfFall"], ["spring", "startOfSpring"]),
+            (12, 20, ["fall"], ["spring"]), (12, 21, ["winter", "startOfWinter"], ["summer", "startOfSummer"]),
+            (1, 1, ["winter"], ["summer"]),
+        ]
+        for (month, day, expectedNorth, expectedSouth) in boundaries {
+            XCTAssertEqual(calendarEvents(month, day).intersection(seasons), expectedNorth, "\(month)/\(day)")
+            XCTAssertEqual(south(date(month, day)).intersection(seasons), expectedSouth, "\(month)/\(day)")
+        }
+        for offset in 0..<365 {
+            let day = utc.date(byAdding: .day, value: offset, to: date(1, 1))!
+            XCTAssertEqual(south(day).subtracting(seasons),
+                           SnoopyCalendarResolver.events(for: day, calendar: utc).subtracting(seasons), "\(day)")
+        }
+    }
+
+    func testHemisphereFollowsTheLatitudeThenTheTimeZone() {
+        func south(_ latitude: Double?, _ zone: String) -> Bool {
+            SnoopyCalendarResolver.isSouthernHemisphere(latitude: latitude, timeZone: TimeZone(identifier: zone)!)
+        }
+        XCTAssertTrue(south(-33.87, "Asia/Shanghai"))
+        XCTAssertFalse(south(39.9, "Australia/Sydney"))
+        XCTAssertFalse(south(0, "Australia/Sydney"))
+        for zone in ["Australia/Sydney", "Pacific/Auckland", "America/Sao_Paulo", "America/Argentina/Buenos_Aires",
+                     "America/Santiago", "Africa/Johannesburg"] {
+            XCTAssertTrue(south(nil, zone), zone)
+        }
+        for zone in ["Asia/Shanghai", "Asia/Singapore", "America/New_York", "America/Bogota", "Europe/London", "GMT"] {
+            XCTAssertFalse(south(nil, zone), zone)
+        }
+    }
+
     func testAnyDayIsAlwaysAmongCalendarEvents() {
         let start = date(1, 1, year: 2028)
         for offset in 0..<366 {

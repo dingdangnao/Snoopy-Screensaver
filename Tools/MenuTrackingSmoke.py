@@ -27,7 +27,7 @@ subprocess.run([
     "-module-cache-path", str(work / "ModuleCache"),
     "-framework", "AppKit", "-framework", "ScreenSaver",
     *map(str, sorted((root / "Sources" / "SnoopyTVCore").glob("*.swift"))),
-    str(test_main), "-o", str(executable),
+    str(root / "App" / "SoundMenu.swift"), str(test_main), "-o", str(executable),
 ], check=True)
 with tempfile.TemporaryDirectory(prefix="snoopy-menu-weather-") as cache:
     environment = dict(os.environ)

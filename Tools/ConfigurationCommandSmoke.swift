@@ -10,6 +10,7 @@ import Foundation
 enum SnoopyCompanionBridge {
     static var applicationURL: URL? { nil }
     static let stateNotification = Notification.Name("com.dingdangnao.snoopy.test.command-smoke")
+    static let notification = Notification.Name("com.dingdangnao.snoopy.test.command-smoke.command")
     /// Commands ("command:refresh"), credential saves ("store:caiyun") and
     /// sound announcements ("sound"), in the order they happened.
     static var events: [String] = []
@@ -108,6 +109,11 @@ enum ConfigurationCommandSmoke {
         defer { SnoopyPreferences.defaults.removePersistentDomain(forName: suite) }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        // Closing the window announces itself without a command file.
+        let closing = DistributedNotificationCenter.default().addObserver(
+            forName: SnoopyCompanionBridge.notification, object: "usageChanged", queue: .main
+        ) { _ in MainActor.assumeIsolated { SnoopyCompanionBridge.events.append("command:usageChanged") } }
+        defer { DistributedNotificationCenter.default().removeObserver(closing) }
         let controller = SnoopyConfigurationController()
         let window = controller.window
         guard let content = window.contentView else { throw failure("missing settings content") }
@@ -177,6 +183,17 @@ enum ConfigurationCommandSmoke {
                     && volume.isEnabled, "the sound choices were sent before they were saved")
         try expect(["sound"], "moving the volume slider") { volume.doubleValue = 0.35; try perform(volume) }
         try require(abs(SnoopyPreferences.soundVolume - 0.35) < 0.001, "the volume was not saved as it moved")
+        // The menu bar menu changes the sound too; an open window follows.
+        SnoopyPreferences.soundEnabled = false; SnoopyPreferences.wallpaperSoundEnabled = false
+        SnoopyPreferences.soundVolume = 0.8
+        try expect([], "sound changed in the menu") {
+            DistributedNotificationCenter.default().postNotificationName(
+                SnoopyCompanionBridge.stateNotification, object: nil, userInfo: nil, deliverImmediately: true)
+        }
+        try require(saverSound.state == .off && wallpaperSound.state == .off && !volume.isEnabled
+                    && abs(volume.doubleValue - 0.8) < 0.001, "the window kept the sound choices from before")
+        SnoopyPreferences.soundEnabled = true; SnoopyPreferences.wallpaperSoundEnabled = true
+        SnoopyPreferences.soundVolume = 0.35
         passed.append("display_and_sound_choices_are_saved_then_announced_once_each")
 
         // Weather choices.

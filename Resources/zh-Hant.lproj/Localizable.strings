@@ -158,10 +158,10 @@
 "暂无天气" = "暫無資料";
 /* Separator between weather conditions */
 "、" = "、";
-/* %@ is a date and time */
+/* Tooltip of the line with place, weather and time. %@ is a date and time */
 "最后更新：%@" = "上次更新：%@";
-/* Shown after "Last Updated:" */
-"未更新" = "尚未更新";
+/* Submenu with the sound switches and the volume */
+"声音" = "聲音";
 /* %@ is a weather status line that reports a problem */
 /* Turns the live wallpaper on */
 "开始 Snoopy 壁纸" = "開始 Snoopy 動態桌面";

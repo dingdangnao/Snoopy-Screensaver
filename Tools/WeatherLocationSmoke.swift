@@ -85,9 +85,22 @@ private final class FixtureLocationManager: CLLocationManager {
         SnoopyPreferences.weatherEnabled = false
         runtime.refresh(force: true, interactiveLocation: true); try await wait()
         precondition(calls == 3 && SnoopyPreferences.weatherStatus == "使用缓存位置")
+        // Switching from a manual city to automatic location must surface the
+        // location error rather than silently reusing the manual city.
+        SnoopyPreferences.weatherEnabled = true
+        SnoopyPreferences.weatherAutoLocation = true
+        SnoopyPreferences.save(weatherLocation: SnoopyWeatherLocation(
+            name: "Manual City", latitude: 39.9, longitude: 116.4, obtainedAt: .now, source: "manual"
+        ))
+        runtime.refresh(force: true); try await wait()
+        precondition(calls == 4 && SnoopyPreferences.weatherStatus.contains("定位暂不可用")
+                     && !SnoopyPreferences.weatherStatus.contains("缓存位置"),
+                     "unexpected status: \(SnoopyPreferences.weatherStatus)")
         runtime.stop()
-        passed += ["fresh_cache_reuse", "explicit_location_forces", "stale_fallback_updated", "activation_deduplicated", "weather_disabled_location_failure_uses_cache"]
-        print("fresh_cache_reuse=true explicit_location_forces=true stale_fallback_updated=true activation_deduplicated=true weather_disabled_location_failure_uses_cache=true")
+        passed += ["fresh_cache_reuse", "explicit_location_forces", "stale_fallback_updated",
+                   "activation_deduplicated", "weather_disabled_location_failure_uses_cache",
+                   "manual_city_not_reused_as_auto_fallback"]
+        print("fresh_cache_reuse=true explicit_location_forces=true stale_fallback_updated=true activation_deduplicated=true weather_disabled_location_failure_uses_cache=true manual_city_not_reused_as_auto_fallback=true")
 
         SnoopyPreferences.save(weatherLocation: location())
         let transientManager = FixtureLocationManager()

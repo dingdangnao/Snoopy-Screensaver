@@ -216,4 +216,221 @@ final class AuditRegressionTests: XCTestCase {
         XCTAssertTrue(store.eligible([emptyRangeAsset], on: date, calendar: santiago).isEmpty)
         XCTAssertEqual(store.eligible([springDSTAsset], on: date, calendar: santiago).map(\.id), ["santiago"])
     }
+
+    func testMultiHolidayClipDoesNotPolluteUnmatchedDayGroupRecency() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let index = try JSONDecoder().decode(
+            AssetIndex.self, from: Data(contentsOf: root.appendingPathComponent("Resources/asset-index.json")))
+        func scene(_ id: String) throws -> AssetRecord {
+            try XCTUnwrap(
+                index.assets.first { $0.id == id && $0.bundle?.hasPrefix("BDL_") == true }
+                    ?? index.assets.first { $0.id == id }
+            )
+        }
+        let fireworks = try scene("104_AS057")
+        let newYearsDayScene = try scene("104_AS070")
+        let plain = AssetRecord(
+            id: "plain", metadataType: "activeScene",
+            relevancyData: .object(["info": .array([])]),
+            integrity: IntegrityRecord(valid: true)
+        )
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Singapore")!
+        let dec31 = cal.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23, minute: 50))!
+        let jan1 = cal.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 0, minute: 1))!
+        func context(_ date: Date) -> SelectionContext {
+            SelectionContext(
+                date: date,
+                timeOfDay: SnoopyCalendarResolver.timeOfDay(for: date, sunrise: nil, sunset: nil, calendar: cal),
+                calendarEvents: SnoopyCalendarResolver.events(for: date, calendar: cal),
+                hourlyEvents: SnoopyCalendarResolver.hourlyEvents(for: date, sunrise: nil, sunset: nil, calendar: cal)
+            )
+        }
+        var memory = SelectionMemory()
+        let dec31Ctx = context(dec31)
+        RelevancyEngine.record(fireworks, pool: "activeVideos", at: dec31, memory: &memory,
+                               recentLimit: 12, context: dec31Ctx)
+        XCTAssertNotNil(memory.groupSeen[Frecency.groupKey("calendar:newYearsEve", category: .activeScene)])
+        XCTAssertNil(memory.groupSeen[Frecency.groupKey("calendar:newYearsDay", category: .activeScene)])
+        XCTAssertNil(memory.groupSeen[Frecency.groupKey("calendar:lunarNewYear", category: .activeScene)])
+        XCTAssertNil(memory.groupSeen[Frecency.groupKey("calendar:fourthOfJuly", category: .activeScene)])
+        XCTAssertNil(memory.groupSeen[Frecency.groupKey("calendar:newYearsEve", category: nil)])
+
+        let jan1Ctx = context(jan1)
+        let nydScore = RelevancyEngine.score(newYearsDayScene, pool: "activeVideos", context: jan1Ctx,
+                                             memory: memory, yesterdaysWeather: nil)
+        XCTAssertEqual(nydScore ?? -1, RelevancyBoosts.specialDay, accuracy: 1e-9)
+        let picked = RelevancyEngine.choose(
+            from: [plain, newYearsDayScene], pool: "activeVideos", context: jan1Ctx,
+            memory: memory, yesterdaysWeather: nil, randomIndex: { _ in 0 }
+        )
+        XCTAssertEqual(picked?.id, newYearsDayScene.id)
+        // Evaluating fireworks on Jan 1 must not check Dec 31's unmatched newYearsEve tag.
+        let fireworksJan1Group = RelevancyScorer().groupTags(fireworks, matching: jan1Ctx)
+        XCTAssertEqual(fireworksJan1Group, ["calendar:newYearsDay"])
+    }
+
+    func testInRoomHolidayAndWeatherAnimationsDoNotStarveActiveScenes() {
+        func makeAsset(_ id: String, kind: String, info: [JSONValue], fullscreen: Bool = false) -> AssetRecord {
+            AssetRecord(
+                id: id, metadataType: kind,
+                relevancyData: .object(["info": .array(info)]),
+                integrity: IntegrityRecord(valid: true),
+                visitor: kind == "idleSceneVisitor" ? VisitorRecord(isFullscreenEffect: fullscreen) : nil
+            )
+        }
+        let xmasTags: [JSONValue] = [
+            .object(["calendar": .object(["event": .string("christmas")])]),
+            .object(["calendar": .object(["event": .string("christmasSeason")])]),
+        ]
+        let xmasAP = makeAsset("xmasAP", kind: "characterAdditionalPose", info: xmasTags)
+        let xmasMovie1 = makeAsset("xmasMovie1", kind: "activeScene", info: xmasTags)
+        let xmasMovie2 = makeAsset("xmasMovie2", kind: "activeScene", info: xmasTags)
+        let xmasRoom = makeAsset("xmasRoom", kind: "idleScene", info: xmasTags)
+        let plainMovie = makeAsset("plainMovie", kind: "activeScene", info: [])
+
+        let base = Date(timeIntervalSince1970: 2_000_000)
+        func xmasContext(_ offset: TimeInterval) -> SelectionContext {
+            SelectionContext(date: base.addingTimeInterval(offset),
+                             calendarEvents: ["anyDay", "winter", "christmasSeason", "christmas"])
+        }
+        var memory = SelectionMemory()
+        // In-room Christmas animation fires at t=0 and t=120s.
+        RelevancyEngine.record(xmasAP, pool: "characterActions", at: base, memory: &memory,
+                               recentLimit: 10, context: xmasContext(0))
+        RelevancyEngine.record(xmasAP, pool: "characterActions", at: base.addingTimeInterval(120),
+                               memory: &memory, recentLimit: 10, context: xmasContext(120))
+        // At t=300s (inside 900s global cooldown), Christmas movie still beats plain.
+        let pick1 = RelevancyEngine.choose(
+            from: [plainMovie, xmasMovie1], pool: "activeVideos", context: xmasContext(300),
+            memory: memory, yesterdaysWeather: nil, randomIndex: { _ in 0 }
+        )
+        XCTAssertEqual(pick1?.id, xmasMovie1.id)
+        RelevancyEngine.record(xmasMovie1, pool: "activeVideos", at: base.addingTimeInterval(300),
+                               memory: &memory, recentLimit: 12, context: xmasContext(300))
+        // At t=600s (within 900s activeScene-local cooldown), a second Christmas movie yields to plain.
+        let pick2 = RelevancyEngine.choose(
+            from: [plainMovie, xmasMovie2], pool: "activeVideos", context: xmasContext(600),
+            memory: memory, yesterdaysWeather: nil, randomIndex: { _ in 0 }
+        )
+        XCTAssertEqual(pick2?.id, plainMovie.id)
+        // Meanwhile, a matching Christmas room is still allowed right after the movie.
+        let roomPick = RelevancyEngine.choose(
+            from: [makeAsset("plainRoom", kind: "idleScene", info: []), xmasRoom], pool: "idleScenes",
+            context: xmasContext(360), memory: memory, yesterdaysWeather: nil, randomIndex: { _ in 0 }
+        )
+        XCTAssertEqual(roomPick?.id, xmasRoom.id)
+        // Even if another Christmas AP plays at t=1140s, at t=1260s (>900s after xmasMovie1) xmasMovie2 plays.
+        RelevancyEngine.record(xmasAP, pool: "characterActions", at: base.addingTimeInterval(1140),
+                               memory: &memory, recentLimit: 10, context: xmasContext(1140))
+        let pick3 = RelevancyEngine.choose(
+            from: [plainMovie, xmasMovie2], pool: "activeVideos", context: xmasContext(1260),
+            memory: memory, yesterdaysWeather: nil, randomIndex: { _ in 0 }
+        )
+        XCTAssertEqual(pick3?.id, xmasMovie2.id)
+
+        // Same guarantee for weather: full-screen snow effect + snow AP must not starve snowy movies or rooms.
+        let snowTag: [JSONValue] = [.object(["weather": .object(["condition": .string("snowy")])])]
+        let snowEffect = makeAsset("snowWE", kind: "idleSceneVisitor", info: snowTag, fullscreen: true)
+        let snowMovie = makeAsset("snowMovie", kind: "activeScene", info: snowTag)
+        let snowRoom = makeAsset("snowRoom", kind: "idleScene", info: snowTag)
+        var weatherMem = SelectionMemory()
+        let snowCtx0 = SelectionContext(date: base, weatherConditions: ["snowy"])
+        let snowCtx240 = SelectionContext(date: base.addingTimeInterval(240), weatherConditions: ["snowy"])
+        RelevancyEngine.record(snowEffect, pool: "visitors", at: base, memory: &weatherMem,
+                               recentLimit: 10, context: snowCtx0)
+        XCTAssertEqual(
+            RelevancyEngine.choose(from: [plainMovie, snowMovie], pool: "activeVideos", context: snowCtx240,
+                                   memory: weatherMem, yesterdaysWeather: ["clear"], randomIndex: { _ in 0 })?.id,
+            snowMovie.id
+        )
+        XCTAssertEqual(
+            RelevancyEngine.choose(
+                from: [makeAsset("plainRoom", kind: "idleScene", info: []), snowRoom], pool: "idleScenes",
+                context: snowCtx240, memory: weatherMem, yesterdaysWeather: ["clear"], randomIndex: { _ in 0 }
+            )?.id,
+            snowRoom.id
+        )
+    }
+
+    func testEvergreenAnyDayTagDoesNotCrossThrottleUnrelatedAssets() {
+        let football = AssetRecord(
+            id: "101_AS005", metadataType: "activeScene",
+            relevancyData: .object(["info": .array([
+                .object(["calendar": .object(["event": .string("anyDay")])]),
+                .object(["calendar": .object(["event": .string("footballSeason")])]),
+            ])]),
+            integrity: IntegrityRecord(valid: true)
+        )
+        let aviation = AssetRecord(
+            id: "102_AS012", metadataType: "activeScene",
+            relevancyData: .object(["info": .array([
+                .object(["calendar": .object(["event": .string("anyDay")])]),
+                .object(["calendar": .object(["event": .string("aviationDay")])]),
+            ])]),
+            integrity: IntegrityRecord(valid: true)
+        )
+        let plain = AssetRecord(
+            id: "plain", metadataType: "activeScene",
+            relevancyData: .object(["info": .array([])]),
+            integrity: IntegrityRecord(valid: true)
+        )
+        let now = Date(timeIntervalSince1970: 2_500_000)
+        let aviationCtx = SelectionContext(date: now, calendarEvents: ["anyDay", "summer", "aviationDay"])
+        var memory = SelectionMemory()
+        RelevancyEngine.record(football, pool: "activeVideos", at: now, memory: &memory,
+                               recentLimit: 12, context: aviationCtx)
+        XCTAssertNil(memory.groupSeen[Frecency.groupKey("calendar:anyDay", category: .activeScene)])
+        let picked = RelevancyEngine.choose(
+            from: [plain, aviation], pool: "activeVideos",
+            context: SelectionContext(date: now.addingTimeInterval(300),
+                                      calendarEvents: ["anyDay", "summer", "aviationDay"]),
+            memory: memory, yesterdaysWeather: nil, randomIndex: { _ in 0 }
+        )
+        XCTAssertEqual(picked?.id, aviation.id)
+    }
+
+    func testCrossMidnightForecastRemainsPopulatedAcrossAllProviders() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let lateEvening = cal.date(from: DateComponents(year: 2026, month: 10, day: 13, hour: 22, minute: 30))!
+        let afterMidnight = cal.date(from: DateComponents(year: 2026, month: 10, day: 14, hour: 1, minute: 30))!
+        let location = SnoopyWeatherLocation(name: "Shanghai", latitude: 31.2, longitude: 121.5, timeZoneIdentifier: "Asia/Shanghai")
+
+        // Open-Meteo: hourly forecast after 00:00 retained through refreshHours window.
+        let om = try SnoopyWeatherClient.decode(provider: .openMeteo, current: Data("""
+        {"timezone":"Asia/Shanghai","current":{"time":"2026-10-13T22:30","weather_code":0,"wind_speed_10m":0,"is_day":0},"daily":{"sunrise":["2026-10-13T06:00","2026-10-14T06:01"],"sunset":["2026-10-13T17:30","2026-10-14T17:29"]},"hourly":{"time":["2026-10-13T23:00","2026-10-14T01:00"],"weather_code":[0,71],"wind_speed_10m":[0,0],"is_day":[0,0]}}
+        """.utf8), location: location, refreshHours: 8, now: lateEvening)
+        XCTAssertEqual(om.schedulingConditions(at: afterMidnight), ["snowy"])
+
+        // Caiyun with hourly payload: post-midnight hourly overrides overnight gap.
+        let caiyunHourly = try SnoopyWeatherClient.decode(provider: .caiyun, current: Data("""
+        {"status":"ok","timezone":"Asia/Shanghai","result":{"realtime":{"status":"ok","skycon":"CLEAR_NIGHT"},"daily":{"astro":[{"date":"2026-10-13T00:00+08:00","sunrise":{"time":"06:00"},"sunset":{"time":"17:30"}}],"skycon":[{"date":"2026-10-13T00:00+08:00","value":"CLEAR_NIGHT"}],"skycon_08h_20h":[{"date":"2026-10-13T00:00+08:00","value":"CLEAR_DAY"}],"skycon_20h_32h":[{"date":"2026-10-13T00:00+08:00","value":"CLOUDY"}]},"hourly":{"skycon":[{"datetime":"2026-10-14T01:00+08:00","value":"LIGHT_RAIN"}]}}}
+        """.utf8), location: location, refreshHours: 8, now: lateEvening)
+        XCTAssertEqual(caiyunHourly.schedulingConditions(at: afterMidnight), ["rainy"])
+
+        // Caiyun daily-only payload: skycon_20h_32h spans through 08:00 next morning.
+        let caiyunDailyOnly = try SnoopyWeatherClient.decode(provider: .caiyun, current: Data("""
+        {"status":"ok","timezone":"Asia/Shanghai","result":{"realtime":{"status":"ok","skycon":"CLEAR_NIGHT"},"daily":{"astro":[{"date":"2026-10-13T00:00+08:00","sunrise":{"time":"06:00"},"sunset":{"time":"17:30"}}],"skycon":[{"date":"2026-10-13T00:00+08:00","value":"CLEAR_NIGHT"}],"skycon_08h_20h":[{"date":"2026-10-13T00:00+08:00","value":"CLEAR_DAY"}],"skycon_20h_32h":[{"date":"2026-10-13T00:00+08:00","value":"LIGHT_SNOW"}]}}}
+        """.utf8), location: location, refreshHours: 8, now: lateEvening)
+        XCTAssertEqual(caiyunDailyOnly.schedulingConditions(at: afterMidnight), ["snowy"])
+
+        // QWeather: nighttime window 19:00..07:00 stays valid past midnight and keeps today's sunrise.
+        let qweather = try SnoopyWeatherClient.decode(provider: .qweather, current: Data("""
+        {"condition":{"code":"150"},"wind":{"speed":{"value":1,"unit":"m/s"}}}
+        """.utf8), forecast: Data("""
+        {"days":[{"forecastStartTime":"2026-10-13T00:00+08:00","forecastEndTime":"2026-10-14T00:00+08:00","astro":{"sunrise":"2026-10-13T06:00+08:00","sunset":"2026-10-13T17:30+08:00"},"daytime":{"forecastStartTime":"2026-10-13T07:00+08:00","forecastEndTime":"2026-10-13T19:00+08:00","condition":{"code":"100"}},"nighttime":{"forecastStartTime":"2026-10-13T19:00+08:00","forecastEndTime":"2026-10-14T07:00+08:00","condition":{"code":"305"}}},{"forecastStartTime":"2026-10-14T00:00+08:00","forecastEndTime":"2026-10-15T00:00+08:00","astro":{"sunrise":"2026-10-14T06:02+08:00","sunset":"2026-10-14T17:28+08:00"},"daytime":{"forecastStartTime":"2026-10-14T07:00+08:00","forecastEndTime":"2026-10-14T19:00+08:00","condition":{"code":"100"}}}]}
+        """.utf8), location: location, refreshHours: 8, now: lateEvening)
+        XCTAssertEqual(qweather.schedulingConditions(at: afterMidnight), ["rainy"])
+        XCTAssertEqual(qweather.sunrise, cal.date(from: DateComponents(year: 2026, month: 10, day: 13, hour: 6, minute: 0)))
+
+        // OpenWeather: 3-hour forecast entry after midnight is retained through expiresAt.
+        let ow = try SnoopyWeatherClient.decode(provider: .openWeather, current: Data("""
+        {"dt":\(lateEvening.timeIntervalSince1970),"timezone":28800,"weather":[{"id":800,"icon":"01n"}],"wind":{"speed":1},"sys":{"sunrise":\(lateEvening.timeIntervalSince1970 - 59400),"sunset":\(lateEvening.timeIntervalSince1970 - 18000)}}
+        """.utf8), forecast: Data("""
+        {"city":{"timezone":28800},"list":[{"dt":\(afterMidnight.timeIntervalSince1970 - 1800),"weather":[{"id":601,"icon":"13n"}]}]}
+        """.utf8), location: location, refreshHours: 8, now: lateEvening)
+        XCTAssertEqual(ow.schedulingConditions(at: afterMidnight), ["snowy"])
+    }
 }

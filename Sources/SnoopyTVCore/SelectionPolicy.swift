@@ -241,9 +241,12 @@ public enum Frecency {
                     return parameters.deboost
                 }
             }
-            // A holiday movie often leads directly into a matching room.
-            // Keep the room-to-room cooldown without suppressing that pairing.
-            if category == .idleScene, tag.hasPrefix("calendar:") { continue }
+            // Holiday and weather themes are meant to carry across a movie,
+            // its room, and in-room actions/visitors. Keep per-category
+            // cooldowns so consecutive movies or rooms still space out,
+            // without letting in-room animations starve matching movies or
+            // letting a movie suppress its matching room.
+            if skipsGlobalGroupRecency(for: tag, category: category) { continue }
             if let seen = memory.groupSeen[groupKey(tag, category: nil)] {
                 let age = now.timeIntervalSince(seen)
                 if age >= -60, age < parameters.globalGroupRecencyInterval {
@@ -252,6 +255,11 @@ public enum Frecency {
             }
         }
         return 1
+    }
+
+    static func skipsGlobalGroupRecency(for tag: String, category: RelevancyCategory) -> Bool {
+        guard category == .idleScene || category == .activeScene else { return false }
+        return tag.hasPrefix("calendar:") || tag.hasPrefix("weather:")
     }
 
     public static func groupKey(_ tag: String, category: RelevancyCategory?) -> String {
@@ -343,18 +351,21 @@ public enum RelevancyEngine {
     }
 
     /// Records a pick for the FrecencyBooster: its time in `pool`, and its
-    /// group tags in its category and globally.
+    /// group tags in its category and globally. When `context` is supplied,
+    /// only tags that actually matched `context` are recorded.
     public static func record(
-        _ asset: AssetRecord, pool: String, at date: Date, memory: inout SelectionMemory, recentLimit: Int
+        _ asset: AssetRecord, pool: String, at date: Date, memory: inout SelectionMemory,
+        recentLimit: Int, context: SelectionContext? = nil
     ) {
         let id = historyID(asset)
         memory.record(id, in: pool, recentLimit: recentLimit)
         memory.recordPlayTime(id, in: pool, at: date)
         guard let category = RelevancyCategory(asset: asset), category.groupRecencyEnabled else { return }
-        let tags = RelevancyScorer().groupTags(asset)
+        let scorer = RelevancyScorer()
+        let tags = context.map { scorer.groupTags(asset, matching: $0) } ?? scorer.groupTags(asset)
         let keys = tags.flatMap { tag -> [String] in
             let local = Frecency.groupKey(tag, category: category)
-            if category == .idleScene, tag.hasPrefix("calendar:") { return [local] }
+            if Frecency.skipsGlobalGroupRecency(for: tag, category: category) { return [local] }
             return [local, Frecency.groupKey(tag, category: nil)]
         }
         memory.recordGroupSeen(keys, at: date, keepingFor: FrecencyParameters.standard.groupRecencyInterval)

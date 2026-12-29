@@ -149,26 +149,22 @@ public struct RelevancyScorer: Sendable {
             var bestByKind: [String: Double] = [:]
             for entry in info {
                 guard let clauses = entry.objectValue, !clauses.isEmpty else { continue }
-                if collectTags {
-                    for (key, value) in clauses {
-                        if key == "calendar" {
-                            let toks = tokens(in: value, fallbackKey: key)
-                            calTags.formUnion(toks)
-                            if Self.groupRecencyKinds.contains(key) {
-                                for tok in toks { grpTags.insert("\(key):\(tok)") }
-                            }
-                        } else if Self.groupRecencyKinds.contains(key) {
-                            for tok in tokens(in: value, fallbackKey: key) {
-                                grpTags.insert("\(key):\(tok)")
-                            }
-                        }
-                    }
+                if collectTags, let calendar = clauses["calendar"] {
+                    calTags.formUnion(tokens(in: calendar, fallbackKey: "calendar"))
                 }
-                if clauses.keys.allSatisfy(Self.descriptiveKeys.contains) { continue }
+                if clauses.keys.allSatisfy(Self.descriptiveKeys.contains) {
+                    if collectTags {
+                        grpTags.formUnion(matchedGroupTags(in: clauses, lookup: lookup))
+                    }
+                    continue
+                }
                 let kind = Self.clauseKindKey(clauses)
                 guard matches(clauses, lookup: lookup) else {
                     if bestByKind[kind] == nil { bestByKind[kind] = -1 }
                     continue
+                }
+                if collectTags {
+                    grpTags.formUnion(matchedGroupTags(in: clauses, lookup: lookup))
                 }
                 var entryFactor = 1.0
                 for (key, value) in clauses {
@@ -227,9 +223,53 @@ public struct RelevancyScorer: Sendable {
         return info.reduce(into: Set<String>()) { tags, entry in
             guard let clauses = entry.objectValue else { return }
             for (key, value) in clauses where Self.groupRecencyKinds.contains(key) {
-                tags.formUnion(tokens(in: value, fallbackKey: key).map { "\(key):\($0)" })
+                for tok in tokens(in: value, fallbackKey: key) {
+                    if key == "calendar", tok == "anyDay" { continue }
+                    tags.insert("\(key):\(tok)")
+                }
             }
         }
+    }
+
+    /// The subset of `groupTags(_:)` that actually matched `context`.
+    /// Multi-holiday clips (e.g. `newYearsEve` + `newYearsDay` + `fourthOfJuly`)
+    /// must only cool down the tag that triggered playback, not future days.
+    public func groupTags(_ asset: AssetRecord, matching context: SelectionContext) -> Set<String> {
+        let lookup = ContextLookup(context).forScene(asset)
+        guard case .array(let info)? = asset.relevancyData?.objectValue?["info"] else { return [] }
+        var tags: Set<String> = []
+        for entry in info {
+            guard let clauses = entry.objectValue, !clauses.isEmpty else { continue }
+            if clauses.keys.allSatisfy(Self.descriptiveKeys.contains) || matches(clauses, lookup: lookup) {
+                tags.formUnion(matchedGroupTags(in: clauses, lookup: lookup))
+            }
+        }
+        return tags
+    }
+
+    private func matchedGroupTags(in clauses: [String: JSONValue], lookup: ContextLookup) -> Set<String> {
+        let context = lookup.context
+        var result: Set<String> = []
+        for (key, value) in clauses where Self.groupRecencyKinds.contains(key) {
+            let toks = tokens(in: value, fallbackKey: key)
+            let active: Set<String>
+            switch key {
+            case "calendar":
+                var matched = toks.intersection(context.calendarEvents)
+                matched.remove("anyDay")
+                active = matched
+            case "weather":
+                active = toks.intersection(lookup.weatherAndMoon)
+            case "routine":
+                active = toks.intersection(lookup.routines)
+            case "hourlyEvent":
+                active = toks.intersection(context.hourlyEvents)
+            default:
+                active = toks
+            }
+            for tok in active { result.insert("\(key):\(tok)") }
+        }
+        return result
     }
 
     /// Every calendar tag of the asset, matching today or not.

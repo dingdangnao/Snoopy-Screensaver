@@ -539,6 +539,12 @@ final class WeatherRuntime {
                 var location = SnoopyPreferences.weatherLocation()
                 var locationWarning: SnoopyLocalizedMessage?
                 if interactiveLocation || (SnoopyPreferences.weatherAutoLocation && location?.isRecentSystemLocation() != true) {
+                    // A previously saved manual city must not be silently
+                    // reused as a cached fallback after switching to
+                    // automatic location (e.g. if permission is denied).
+                    if SnoopyPreferences.weatherAutoLocation, location?.source == "manual" {
+                        location = nil
+                    }
                     do {
                         location = try await self.locationRequest(interactiveLocation)
                         guard configuration == SnoopyPreferences.weatherConfigurationIdentifier else { throw CancellationError() }

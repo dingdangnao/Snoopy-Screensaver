@@ -190,6 +190,14 @@ public struct SnoopyWeatherClient: Sendable {
         if key.rangeOfCharacter(from: .whitespacesAndNewlines) != nil { throw SnoopyWeatherError.authorization }
         let lat = String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), location.latitude)
         let lon = String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), location.longitude)
+        let hours = SnoopyPreferences.refreshHourChoices.contains(refreshHours) ? refreshHours : 1
+        let now = Date()
+        var requestCalendar = Calendar(identifier: .gregorian)
+        requestCalendar.timeZone = TimeZone(identifier: location.timeZoneIdentifier ?? "") ?? .current
+        let requestDayEnd = requestCalendar.date(byAdding: .day, value: 1, to: requestCalendar.startOfDay(for: now))!
+        // When the refresh window extends past local midnight, fetch two days
+        // so overnight scheduling does not drop to an empty forecast at 00:00.
+        let forecastDays = now.addingTimeInterval(Double(hours) * 3600) > requestDayEnd ? "2" : "1"
         let current: Data
         var daily: Data?
         switch provider {
@@ -197,7 +205,7 @@ public struct SnoopyWeatherClient: Sendable {
             current = try await request(url("https://api.open-meteo.com/v1/forecast", [
                 "latitude": lat, "longitude": lon, "current": "weather_code,wind_speed_10m,is_day",
                 "hourly": "weather_code,wind_speed_10m,is_day", "daily": "weather_code,sunrise,sunset",
-                "timezone": "auto", "forecast_days": "1"
+                "timezone": "auto", "forecast_days": forecastDays
             ]))
         case .caiyun:
             // The token is a path segment, so characters that would end or escape it
@@ -212,7 +220,7 @@ public struct SnoopyWeatherClient: Sendable {
             let latitude = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), location.latitude)
             let longitude = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), location.longitude)
             async let nowData = request(url("https://\(cleanHost)/weather/v1/current/\(latitude)/\(longitude)", ["localTime": "true", "lang": "zh"]), keyHeader: key, provider: provider)
-            async let dayData = request(url("https://\(cleanHost)/weather/v1/daily/\(latitude)/\(longitude)", ["days": "1", "localTime": "true", "lang": "zh"]), keyHeader: key, provider: provider)
+            async let dayData = request(url("https://\(cleanHost)/weather/v1/daily/\(latitude)/\(longitude)", ["days": forecastDays, "localTime": "true", "lang": "zh"]), keyHeader: key, provider: provider)
             (current, daily) = try await (nowData, dayData)
         case .openWeather:
             let query = ["lat": lat, "lon": lon, "appid": key, "units": "metric", "lang": "zh_cn"]
@@ -322,13 +330,16 @@ public struct SnoopyWeatherClient: Sendable {
         var zone = TimeZone(identifier: location.timeZoneIdentifier ?? "") ?? .current
         if let name = root["timezone"] as? String, let value = TimeZone(identifier: name) { zone = value }
         if let offset = integer(root["timezone"]), let value = TimeZone(secondsFromGMT: offset) { zone = value }
+        let hours = SnoopyPreferences.refreshHourChoices.contains(refreshHours) ? refreshHours : 1
+        let expiresAt = now.addingTimeInterval(Double(hours) * 3600)
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = zone
         let dateParser = WeatherDateParser(timeZone: zone)
         var dayStart = calendar.startOfDay(for: now)
         var dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)!
+        var forecastEnd = max(dayEnd, expiresAt)
         func append(_ start: Date?, _ end: Date?, _ values: [String]) {
-            guard let start, let end, start < end, end > dayStart, start < dayEnd, !values.isEmpty else { return }
-            periods.append(SnoopyWeatherForecast(startsAt: max(start, dayStart), endsAt: min(end, dayEnd), conditions: values))
+            guard let start, let end, start < end, end > dayStart, start < forecastEnd, !values.isEmpty else { return }
+            periods.append(SnoopyWeatherForecast(startsAt: max(start, dayStart), endsAt: min(end, forecastEnd), conditions: values))
         }
         switch provider {
         case .openMeteo:
@@ -375,22 +386,43 @@ public struct SnoopyWeatherClient: Sendable {
             // Use day/night forecasts for today where present, replacing the all-day fallback.
             let day = todayEntry("skycon_08h_20h")?["value"] as? String
             let night = todayEntry("skycon_20h_32h")?["value"] as? String
+            var overnightHourly: [SnoopyWeatherForecast] = []
+            if forecastEnd > dayEnd, let hourly = result["hourly"] as? [String: Any],
+               let skycons = hourly["skycon"] as? [[String: Any]] {
+                let winds = hourly["wind"] as? [[String: Any]] ?? []
+                for (index, entry) in skycons.enumerated() {
+                    guard let start = dateParser.parse(entry["datetime"]),
+                          let value = entry["value"] as? String,
+                          start >= dayEnd, start < forecastEnd else { continue }
+                    let windSpeed = index < winds.count ? (number(winds[index]["speed"]) ?? 0) : 0
+                    let end = min(start.addingTimeInterval(3600), forecastEnd)
+                    let mapped = SnoopyWeatherConditionMapper.caiyun(value, windKPH: windSpeed)
+                    if !mapped.isEmpty {
+                        overnightHourly.append(SnoopyWeatherForecast(startsAt: start, endsAt: end, conditions: mapped))
+                    }
+                }
+            }
             if let day, let night,
                let daytimeStart = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: now),
                let nighttimeStart = calendar.date(bySettingHour: 20, minute: 0, second: 0, of: now) {
                 let allDay = periods.first?.conditions ?? []
                 periods.removeAll(); append(dayStart, daytimeStart, allDay)
                 append(daytimeStart, nighttimeStart, SnoopyWeatherConditionMapper.caiyun(day))
-                append(nighttimeStart, dayEnd, SnoopyWeatherConditionMapper.caiyun(night))
+                // `skycon_20h_32h` covers 20:00 today through 08:00 tomorrow;
+                // clamp to `dayEnd` when post-midnight hourly slots replace it.
+                let nightEnd = overnightHourly.isEmpty ? nighttimeStart.addingTimeInterval(12 * 3600) : dayEnd
+                append(nighttimeStart, nightEnd, SnoopyWeatherConditionMapper.caiyun(night))
             }
+            periods.append(contentsOf: overnightHourly)
         case .qweather:
             guard let code = Int((root["condition"] as? [String: Any])?["code"] as? String ?? "") else { throw SnoopyWeatherError.invalidResponse }
             let speed = number(((root["wind"] as? [String: Any])?["speed"] as? [String: Any])?["value"]) ?? 0
             let daily = try forecast.map(object) ?? [:]
             for d in daily["days"] as? [[String: Any]] ?? [] {
-                guard let start = dateParser.parse(d["forecastStartTime"]), let end = dateParser.parse(d["forecastEndTime"]), end > now, start < dayEnd else { continue }
+                guard let start = dateParser.parse(d["forecastStartTime"]), let end = dateParser.parse(d["forecastEndTime"]), end > now, start < forecastEnd else { continue }
                 let astro = d["astro"] as? [String: Any] ?? [:]
-                sunrise = dateParser.parse(astro["sunrise"]); sunset = dateParser.parse(astro["sunset"])
+                if sunrise == nil { sunrise = dateParser.parse(astro["sunrise"]) }
+                if sunset == nil { sunset = dateParser.parse(astro["sunset"]) }
                 for name in ["daytime", "nighttime"] {
                     guard let p = d[name] as? [String: Any], let c = Int((p["condition"] as? [String: Any])?["code"] as? String ?? "") else { continue }
                     let wind = number(((p["wind"] as? [String: Any])?["speed"] as? [String: Any])?["value"]) ?? 0
@@ -406,7 +438,7 @@ public struct SnoopyWeatherClient: Sendable {
             conditions = SnoopyWeatherConditionMapper.openWeather(code, windMetersPerSecond: number((root["wind"] as? [String: Any])?["speed"]) ?? 0, isDay: !(weather["icon"] as? String ?? "d").hasSuffix("n"))
             let daily = try forecast.map(object) ?? [:]
             if let offset = integer((daily["city"] as? [String: Any])?["timezone"]), let tz = TimeZone(secondsFromGMT: offset) {
-                calendar.timeZone = tz; dayStart = calendar.startOfDay(for: now); dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)!
+                calendar.timeZone = tz; dayStart = calendar.startOfDay(for: now); dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)!; forecastEnd = max(dayEnd, expiresAt)
             }
             for entry in daily["list"] as? [[String: Any]] ?? [] {
                 guard let stamp = number(entry["dt"]), let w = (entry["weather"] as? [[String: Any]])?.first, let c = integer(w["id"]) else { continue }
@@ -415,8 +447,7 @@ public struct SnoopyWeatherClient: Sendable {
             }
         }
         guard !conditions.isEmpty else { throw SnoopyWeatherError.invalidResponse }
-        let hours = SnoopyPreferences.refreshHourChoices.contains(refreshHours) ? refreshHours : 1
-        return SnoopyWeatherSnapshot(conditions: conditions, observedAt: observed, expiresAt: now.addingTimeInterval(Double(hours) * 3600),
+        return SnoopyWeatherSnapshot(conditions: conditions, observedAt: observed, expiresAt: expiresAt,
                                      sunrise: sunrise, sunset: sunset, source: provider.titleMessage.source, locationName: location.name,
                                      fetchedAt: now, provider: provider, locationIdentifier: location.identifier,
                                      todayForecast: periods.sorted { $0.startsAt < $1.startsAt }, configurationIdentifier: configurationIdentifier)

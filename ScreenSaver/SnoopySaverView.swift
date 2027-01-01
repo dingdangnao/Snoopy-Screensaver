@@ -545,6 +545,27 @@ final class SnoopySaverView: ScreenSaverView {
         }
     }
 
+    // legacyScreenSaver can start replacement views without stopping the old ones.
+    private struct LiveSaver {
+        weak var view: SnoopySaverView?
+    }
+    private static var liveSavers: [LiveSaver] = []
+
+    private func retireReplacedSavers() {
+        guard !isPreview, !hostedAsDesktop, !Self.hostedByWallpaperExtension,
+              !SnoopyCompanionBridge.isCompanion,
+              ProcessInfo.processInfo.processName == "legacyScreenSaver" else { return }
+        Self.liveSavers.removeAll { $0.view === self || $0.view?.isStopping != false }
+        let capacity = max(1, NSScreen.screens.count)
+        while Self.liveSavers.count >= capacity {
+            // Screen coordinates can be unavailable in the remote host.
+            let index = Self.liveSavers.firstIndex { $0.view?.bounds.size == bounds.size } ?? 0
+            let previous = Self.liveSavers.remove(at: index).view
+            previous?.stopAnimation()
+        }
+        Self.liveSavers.append(LiveSaver(view: self))
+    }
+
     override func startAnimation() {
         guard isStopping else { return }
         super.startAnimation()
@@ -553,6 +574,7 @@ final class SnoopySaverView: ScreenSaverView {
         soundSuppressed = false
         animationGeneration &+= 1
         observeScreenSaverStop()
+        retireReplacedSavers()
         observeDisplaySleep()
         resetPlaybackSession()
         // A stopped or newly-created view may outlive an externally removed pack.
